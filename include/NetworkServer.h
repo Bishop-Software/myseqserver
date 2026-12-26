@@ -75,6 +75,12 @@ private:
 
 	bool change_process;
 
+	// The reply being sent, and how much of it the socket has accepted so far.
+	// The client socket is non-blocking, so one send() may not take all of it.
+	vector<char> pendingOutput;
+
+	size_t pendingSent;
+
 	int loopCount;
 
 	QWORD offsets[OT_max];
@@ -95,6 +101,9 @@ private:
 	// via SetWindowText on each update rather than incremental EM_REPLACESEL
 	// inserts, which showed repaint/ghosting glitches on a plain EDIT control.
 	string logBuffer;
+
+	// Sends the packed net buffer to the client. Returns false if the connection failed.
+	bool sendReply();
 
 public:
 	// Bit flags (in clientRequest) determining what data the client is requesting. See client's Structures.cs.
@@ -167,6 +176,12 @@ public:
 	void enterReceiveLoop(MemReaderInterface* mr_intf);
 
 	bool processReceivedData(MemReaderInterface* mr_intf);
+
+	// Sends what is left of the last reply. Returns false if the connection failed.
+	// Returns true with output still pending if the socket can't take more yet.
+	bool flushPendingOutput();
+
+	bool hasPendingOutput() const;
 
 	bool requestContains(inc_packet_types pt);
 
