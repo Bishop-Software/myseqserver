@@ -1,0 +1,453 @@
+/*
+ * Offline tests for the connection code in NetworkServer. A fake memory
+ * reader stands in for eqgame.exe, and a client socket talks to the real
+ * NetworkServer over loopback.
+ *
+ * Client and server share one thread: every wait pumps the server's socket
+ * messages until something happens or a deadline passes, so no test depends
+ * on a fixed sleep.
+ */
+#include "stdafx.h"
+
+#include "NetworkServer.h"
+
+#include <cstddef>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace
+{
+int g_checks   = 0;
+int g_failures = 0;
+
+// printf rather than cout: main() silences cout to hide the server's own output
+#define CHECK_EQ(actual, expected)                                                                         \
+	do                                                                                                     \
+	{                                                                                                      \
+		++g_checks;                                                                                        \
+		long long _a = (long long)(actual);                                                                \
+		long long _e = (long long)(expected);                                                              \
+		if (_a != _e)                                                                                      \
+		{                                                                                                  \
+			++g_failures;                                                                                  \
+			printf("FAIL %d: %s == %s (got %lld, expected %lld)\n", __LINE__, #actual, #expected, _a, _e); \
+		}                                                                                                  \
+	} while (0)
+
+#define CHECK(cond)                                   \
+	do                                                \
+	{                                                 \
+		++g_checks;                                   \
+		if (!(cond))                                  \
+		{                                             \
+			++g_failures;                             \
+			printf("FAIL %d: %s\n", __LINE__, #cond); \
+		}                                             \
+	} while (0)
+
+const UINT kSocketMessage	= 1045; // the message openListenerSocket registers
+const ULONGLONG kDeadlineMs = 5000;
+const int kSpawnCount		= 4000;
+const QWORD kSpawnListAddr	= 0x1000;
+
+// Offsets of the fields in the fake spawns, also written to the ini file
+const UINT kNextOffset	= 0x08;
+const UINT kPrevOffset	= 0x10;
+const UINT kNameOffset	= 0x20;
+const UINT kXOffset		= 0x60;
+const UINT kIdOffset	= 0x70;
+const UINT kLevelOffset = 0x80;
+
+// Holds a list of kSpawnCount spawns at addresses 1, 2, 3, ... Each spawn's id is its address.
+class FakeMemReader : public MemReaderInterface
+{
+public:
+	bool isValid() override
+	{
+		return true;
+	}
+	bool openFirstProcess(const string&, bool) override
+	{
+		return true;
+	}
+	bool openNextProcess(const string&, bool) override
+	{
+		return false;
+	}
+	QWORD extractPointer(QWORD) override
+	{
+		return 0;
+	}
+	QWORD extractRAWPointer(QWORD offset) override
+	{
+		return offset == kSpawnListAddr ? 1 : 0;
+	}
+	string extractString(QWORD) override
+	{
+		return "";
+	}
+	string extractString2(QWORD) override
+	{
+		return "qeynos";
+	}
+	bool extractToBuffer(QWORD offset, char* buffer, UINT size) override
+	{
+		memset(buffer, 0, size);
+		QWORD next = offset < (QWORD)kSpawnCount ? offset + 1 : 0;
+		float x	   = (float)offset;
+		UINT id	   = (UINT)offset;
+		memcpy(buffer + kNextOffset, &next, sizeof(next));
+		memcpy(buffer + kNameOffset, "a_rat", 6);
+		memcpy(buffer + kXOffset, &x, sizeof(x));
+		memcpy(buffer + kIdOffset, &id, sizeof(id));
+		buffer[kLevelOffset] = 7;
+		return true;
+	}
+	DWORD getCurrentPID() override
+	{
+		return 42;
+	}
+	QWORD getCurrentBaseAddress() override
+	{
+		return 0;
+	}
+	HANDLE getCurrentHandle() override
+	{
+		return NULL;
+	}
+	float extractFloat(QWORD) override
+	{
+		return 0;
+	}
+	BYTE extractBYTE(QWORD) override
+	{
+		return 0;
+	}
+	UINT extractUINT(QWORD) override
+	{
+		return 0;
+	}
+};
+
+FakeMemReader g_reader;
+NetworkServer* g_server = nullptr;
+u_short g_port			= 0;
+int g_reads				= 0; // FD_READ messages handled
+int g_closes			= 0; // FD_CLOSE messages handled
+
+// Handles the socket events the same way WndProc in MySEQ.server.cpp does
+LRESULT CALLBACK TestWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+	if (message != kSocketMessage)
+		return DefWindowProc(hWnd, message, wParam, lParam);
+
+	switch (WSAGETSELECTEVENT(lParam))
+	{
+		case FD_ACCEPT:
+			g_server->closeClientSocket();
+			g_server->openClientSocket();
+			break;
+		case FD_READ:
+			g_reads++;
+			if (g_server->processReceivedData(&g_reader))
+				g_server->closeClientSocket();
+			break;
+		case FD_WRITE:
+			if (g_server->hasPendingOutput())
+			{
+				if (!g_server->flushPendingOutput())
+					g_server->closeClientSocket();
+				else if (!g_server->hasPendingOutput() && g_server->processReceivedData(&g_reader))
+					g_server->closeClientSocket();
+			}
+			break;
+		case FD_CLOSE:
+			g_closes++;
+			g_server->closeClientSocket();
+			break;
+	}
+	return 0;
+}
+
+void PumpMessages()
+{
+	MSG msg;
+	while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+		DispatchMessage(&msg);
+}
+
+template <typename Condition>
+bool WaitUntil(Condition condition)
+{
+	ULONGLONG deadline = GetTickCount64() + kDeadlineMs;
+	while (!condition())
+	{
+		if (GetTickCount64() > deadline)
+			return false;
+		// Wakes up early if a socket message arrives
+		MsgWaitForMultipleObjects(0, NULL, FALSE, 1, QS_ALLINPUT);
+		PumpMessages();
+	}
+	return true;
+}
+
+// Client side of the connection
+class TestClient
+{
+public:
+	explicit TestClient(int receiveBufferSize = 0)
+	{
+		m_socket = socket(AF_INET, SOCK_STREAM, 0);
+		if (receiveBufferSize)
+			setsockopt(m_socket, SOL_SOCKET, SO_RCVBUF, (const char*)&receiveBufferSize, sizeof(receiveBufferSize));
+
+		sockaddr_in address{};
+		address.sin_family		= AF_INET;
+		address.sin_port		= htons(g_port);
+		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		CHECK_EQ(connect(m_socket, (const sockaddr*)&address, sizeof(address)), 0);
+
+		u_long nonBlocking = 1;
+		ioctlsocket(m_socket, FIONBIO, &nonBlocking);
+	}
+
+	~TestClient()
+	{
+		closesocket(m_socket);
+	}
+
+	TestClient(const TestClient&)			 = delete;
+	TestClient& operator=(const TestClient&) = delete;
+
+	void request(int flags)
+	{
+		CHECK_EQ(send(m_socket, (const char*)&flags, sizeof(flags), 0), sizeof(flags));
+	}
+
+	// Reads one whole reply. Returns false if it does not arrive in time.
+	bool readReply(std::vector<netBuffer_t>& records)
+	{
+		int count = 0;
+		records.clear();
+		if (!read((char*)&count, sizeof(count)) || count < 0 || count > kSpawnCount)
+			return false;
+		records.resize((size_t)count);
+		return count == 0 || read((char*)records.data(), records.size() * sizeof(netBuffer_t));
+	}
+
+private:
+	SOCKET m_socket;
+
+	bool read(char* buffer, size_t size)
+	{
+		size_t received = 0;
+		bool closed		= false;
+		auto readMore	= [&]
+		{
+			while (received < size)
+			{
+				int result = recv(m_socket, buffer + received, (int)(size - received), 0);
+				if (result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
+					return false;
+				if (result <= 0)
+				{
+					closed = true;
+					return true;
+				}
+				received += (size_t)result;
+			}
+			return true;
+		};
+		return WaitUntil(readMore) && !closed;
+	}
+};
+
+void CheckZoneReply(TestClient& client)
+{
+	std::vector<netBuffer_t> records;
+	client.request(NetworkServer::IPT_zone);
+	CHECK(client.readReply(records));
+	CHECK_EQ(records.size(), 1);
+	if (records.size() == 1)
+	{
+		CHECK_EQ(records[0].flags, NetworkServer::OPT_zone);
+		CHECK_EQ(strncmp(records[0].name, "qeynos", sizeof(records[0].name)), 0);
+	}
+}
+
+// The client reads these positions directly, so they can't change without a client change
+void TestRecordLayout()
+{
+	CHECK_EQ(sizeof(netBuffer_t), 100);
+	CHECK_EQ(offsetof(netBuffer_t, name), 0);
+	CHECK_EQ(offsetof(netBuffer_t, x), 30);
+	CHECK_EQ(offsetof(netBuffer_t, y), 34);
+	CHECK_EQ(offsetof(netBuffer_t, z), 38);
+	CHECK_EQ(offsetof(netBuffer_t, heading), 42);
+	CHECK_EQ(offsetof(netBuffer_t, speed), 46);
+	CHECK_EQ(offsetof(netBuffer_t, id), 50);
+	CHECK_EQ(offsetof(netBuffer_t, owner), 54);
+	CHECK_EQ(offsetof(netBuffer_t, type), 58);
+	CHECK_EQ(offsetof(netBuffer_t, _class), 59);
+	CHECK_EQ(offsetof(netBuffer_t, race), 60);
+	CHECK_EQ(offsetof(netBuffer_t, level), 64);
+	CHECK_EQ(offsetof(netBuffer_t, hidden), 65);
+	CHECK_EQ(offsetof(netBuffer_t, primary), 66);
+	CHECK_EQ(offsetof(netBuffer_t, offhand), 70);
+	CHECK_EQ(offsetof(netBuffer_t, lastName), 74);
+	CHECK_EQ(offsetof(netBuffer_t, flags), 96);
+
+	CHECK_EQ(offsetof(netBuffer_t, worldClock.hour), 58);
+	CHECK_EQ(offsetof(netBuffer_t, worldClock.minute), 59);
+	CHECK_EQ(offsetof(netBuffer_t, worldClock.year), 60);
+	CHECK_EQ(offsetof(netBuffer_t, worldClock.day), 64);
+	CHECK_EQ(offsetof(netBuffer_t, worldClock.month), 65);
+}
+
+// #55: the first request after a half-finished process switch was taken as a process ID
+void TestInterruptedProcessSwitch()
+{
+	int reads  = g_reads;
+	int closes = g_closes;
+	{
+		TestClient client;
+		client.request(NetworkServer::IPT_setproc);
+		CHECK(WaitUntil([&]
+			{ return g_reads > reads; }));
+	}
+	CHECK(WaitUntil([&]
+		{ return g_closes > closes; }));
+
+	TestClient client;
+	CheckZoneReply(client);
+}
+
+// Sends more spawn requests than the socket has room to answer, and reads
+// nothing until the server is stuck in the middle of a reply
+void FillConnection(TestClient& client, int requests)
+{
+	for (int i = 0; i < requests; i++)
+		client.request(NetworkServer::IPT_spawns);
+	CHECK(WaitUntil([]
+		{ return g_server->hasPendingOutput(); }));
+}
+
+// #56: replies were cut short when the socket could not take all of the data at once
+void TestSlowClientGetsWholeReplies()
+{
+	const int requests = 20;
+	TestClient client(4096);
+	FillConnection(client, requests);
+
+	int goodReplies = 0;
+	std::vector<netBuffer_t> records;
+	while (goodReplies < requests && client.readReply(records) && records.size() == (size_t)kSpawnCount)
+	{
+		bool inOrder = true;
+		for (int i = 0; i < kSpawnCount; i++)
+			inOrder = inOrder && records[(size_t)i].id == (UINT)(i + 1);
+		if (!inOrder)
+			break;
+		goodReplies++;
+	}
+	CHECK_EQ(goodReplies, requests);
+
+	if (goodReplies == requests)
+	{
+		CHECK_EQ(strncmp(records[0].name, "a_rat", sizeof(records[0].name)), 0);
+		CHECK(records[0].x == 1.0f);
+		CHECK_EQ(records[0].level, 7);
+		CHECK_EQ(records[0].flags, NetworkServer::OPT_spawns);
+	}
+}
+
+// The rest of a reply to a client that has gone must not reach the next one
+void TestUnsentReplyIsDroppedOnNewConnection()
+{
+	{
+		TestClient client(4096);
+		FillConnection(client, 20);
+	}
+
+	TestClient client;
+	CheckZoneReply(client);
+}
+
+u_short FindFreePort()
+{
+	sockaddr_in address{};
+	address.sin_family		= AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_ANY);
+	int size				= sizeof(address);
+	SOCKET s				= socket(AF_INET, SOCK_STREAM, 0);
+	bool ok					= bind(s, (const sockaddr*)&address, sizeof(address)) == 0 && getsockname(s, (sockaddr*)&address, &size) == 0;
+	closesocket(s);
+	return ok ? ntohs(address.sin_port) : (u_short)0;
+}
+
+bool StartServer()
+{
+	g_port = FindFreePort();
+	if (g_port == 0)
+		return false;
+
+	char tempDir[MAX_PATH];
+	char iniPath[MAX_PATH];
+	if (!GetTempPathA(MAX_PATH, tempDir) || !GetTempFileNameA(tempDir, "net", 0, iniPath))
+		return false;
+	{
+		std::ofstream file(iniPath);
+		file << "[File Info]\nPatchDate=1/1/2026\n[Port]\nPort=" << g_port << "\n[Memory Offsets]\nSpawnHeaderAddr=" << kSpawnListAddr
+			 << "\nZoneAddr=" << kSpawnListAddr + 8 << "\n[SpawnInfo Offsets]\nNextOffset=" << kNextOffset
+			 << "\nPrevOffset=" << kPrevOffset << "\nNameOffset=" << kNameOffset << "\nXOffset=" << kXOffset
+			 << "\nSpawnIDOffset=" << kIdOffset << "\nLevelOffset=" << kLevelOffset << "\n";
+	}
+
+	WNDCLASSA windowClass{};
+	windowClass.lpfnWndProc	  = TestWndProc;
+	windowClass.lpszClassName = "NetworkServerTests";
+	RegisterClassA(&windowClass);
+
+	g_server->h_MySEQServer = NULL;
+	g_server->hwnd			= CreateWindowA("NetworkServerTests", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+
+	IniReader ini;
+	ini.openFile(iniPath);
+	g_server->init(&ini);
+	DeleteFileA(iniPath);
+
+	return g_server->hwnd != NULL && g_server->openListenerSocket();
+}
+
+} // namespace
+
+int main()
+{
+	WSADATA wsa;
+	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+	{
+		printf("FAIL: could not start Winsock\n");
+		return 1;
+	}
+
+	std::cout.rdbuf(nullptr);
+
+	static NetworkServer server;
+	g_server = &server;
+	if (!StartServer())
+	{
+		printf("FAIL: could not start the server\n");
+		return 1;
+	}
+
+	TestRecordLayout();
+	TestInterruptedProcessSwitch();
+	TestSlowClientGetsWholeReplies();
+	TestUnsentReplyIsDroppedOnNewConnection();
+
+	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);
+	return g_failures == 0 ? 0 : 1;
+}

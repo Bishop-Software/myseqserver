@@ -35,6 +35,10 @@ jobs:
       - name: Run offline smoke tests
         run: .\${{ env.BUILD_DIR }}\OffsetScanningTests.exe
 
+      - name: Run network tests
+        timeout-minutes: 2
+        run: .\${{ env.BUILD_DIR }}\NetworkServerTests.exe
+
       # Only the Release exe is what actually ships (see the package job) -
       # no need to upload the Debug build too.
       - name: Upload Release build artifact

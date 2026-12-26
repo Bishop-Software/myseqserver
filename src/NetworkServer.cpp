@@ -196,7 +196,7 @@ bool NetworkServer::openListenerSocket(bool service)
 			{
 				// 6 to 4 anycast relays address
 			}
-			else if (addr.s_net == 198 && (addr.s_host == 18 || addr.s_lh == 19))
+			else if (addr.s_net == 198 && (addr.s_host == 18 || addr.s_host == 19))
 			{
 				// inter-network comms address
 			}
@@ -663,7 +663,6 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 
 		if (offsets[OT_spawnlist])
 			pTemp = pTemp2 = mr_intf->extractRAWPointer(offsets[OT_spawnlist]);
-		cout << "ptemp " << pTemp << " pTemp2 " << pTemp2 << endl;
 
 		/* As of TSS, after shrouds or hover, this pointer may point to a spawn in the
 			middle of the list. Back up to the top of the spawn list just to be sure we
@@ -673,10 +672,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 			if (mr_intf->extractToBuffer(pTemp, spawnParser.rawBuffer.data(), spawnParser.largestOffset))
 			{
 				if (spawnParser.extractPrevPointer())
-				{
 					pTemp = spawnParser.extractPrevPointer();
-					cout << "pTemp extract " << pTemp << " raw " << spawnParser.rawBuffer.data() << " largest offset " << spawnParser.largestOffset << endl;
-				}
 				else
 					break;
 			}
