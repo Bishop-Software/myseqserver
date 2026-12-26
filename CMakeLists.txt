@@ -65,3 +65,22 @@ target_compile_options(OffsetScanningTests PRIVATE /EHsc /W4 /WX /analyze)
 target_include_directories(OffsetScanningTests PRIVATE include)
 target_link_libraries(OffsetScanningTests PRIVATE bcrypt)
 target_precompile_headers(OffsetScanningTests PRIVATE include/stdafx.h)
+
+# --- NetworkServerTests: offline tests for the connection code ---------------
+# Runs the real NetworkServer over loopback with a fake memory reader. Like
+# OffsetScanningTests, a console app that exits with 0 if all checks passed.
+add_executable(NetworkServerTests
+    tests/NetworkServerTests.cpp
+    src/NetworkServer.cpp
+    src/MemReader.cpp
+    src/Spawn.cpp
+    src/Item.cpp
+    src/World.cpp
+    src/IniReader.cpp
+    src/stdafx.cpp
+)
+target_compile_definitions(NetworkServerTests PRIVATE WIN32 _WINDOWS)
+target_compile_options(NetworkServerTests PRIVATE /EHsc /W4 /WX /analyze)
+target_include_directories(NetworkServerTests PRIVATE include)
+target_link_libraries(NetworkServerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
+target_precompile_headers(NetworkServerTests PRIVATE include/stdafx.h)
