@@ -31,6 +31,12 @@
 // zone's spawn count.
 static const int kMaxSpawnWalk = 5000;
 
+// RFC 1918 private ranges: 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16
+static bool isPrivateAddress(const in_addr& addr)
+{
+	return addr.s_net == 10 || (addr.s_net == 172 && addr.s_host >= 16 && addr.s_host <= 31) || (addr.s_net == 192 && addr.s_host == 168);
+}
+
 NetworkServer::NetworkServer()
 {
 	sockAddrSize   = sizeof(sockAddr);
@@ -208,15 +214,10 @@ bool NetworkServer::openListenerSocket(bool service)
 				{
 					// we have a value in current host
 					// do some handling for lan addresses
-					if ((addr.s_net == 192 && addr.s_host == 168) || addr.s_net == 10 || (addr.s_net == 177 && addr.s_host >= 16 && addr.s_host <= 31))
+					if (isPrivateAddress(addr) && !isPrivateAddress(current_host))
 					{
-						// we have what looks like a local lan addres
-						// 192.168.xx.xx or 10.xx.xx.xx or 176.16.xx.xx to 176.31.xx.xx
-						if ((current_host.s_net != 192 || current_host.s_host != 168) && (current_host.s_net != 10) && (current_host.s_net != 176))
-						{
-							// our current address does not look like a lan address, so set it.
-							memcpy(&current_host, localHost->h_addr_list[i], sizeof(struct in_addr));
-						}
+						// our current address does not look like a lan address, so set it.
+						memcpy(&current_host, localHost->h_addr_list[i], sizeof(struct in_addr));
 					}
 					// now update for better (lower) addresses on the same net/host range
 					if (addr.s_net == current_host.s_net && addr.s_host == current_host.s_host && ((addr.s_lh < current_host.s_lh) || (addr.s_lh <= current_host.s_lh && addr.s_impno <= current_host.s_impno)))
