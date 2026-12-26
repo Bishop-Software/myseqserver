@@ -257,6 +257,9 @@ void NetworkServer::openClientSocket()
 		strm << "Error: NetworkServer: Error with connection request 0x" << dec << WSAGetLastError() << ends;
 		throw Exception(EXCLEV_ERROR, strm.str());
 	}
+	// Don't carry a half-finished process switch over from the last connection
+	change_process = false;
+
 	zoneName = "StartUp";
 	if (h_MySEQServer)
 	{
