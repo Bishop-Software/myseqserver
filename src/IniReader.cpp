@@ -233,6 +233,23 @@ QWORD IniReader::readIntegerEntry(const string& section, const string& entry, bo
 	return rtn;
 }
 
+UINT IniReader::readPort()
+{
+	const UINT defaultPort = 5555;
+	const UINT maxPort	   = 65535;
+
+	// Windows reads win.ini if the file name is empty
+	if (!configfilename.empty())
+	{
+		UINT port = GetPrivateProfileInt("Server", "Port", 0, configfilename.c_str());
+		if (port > 0 && port <= maxPort)
+			return port;
+	}
+
+	QWORD port = readIntegerEntry("Port", "Port");
+	return (port > 0 && port <= maxPort) ? (UINT)port : defaultPort;
+}
+
 bool IniReader::writeStringEntry(const string& section, const string& entry, const string& value, bool config)
 
 {

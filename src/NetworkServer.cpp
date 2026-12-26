@@ -377,7 +377,7 @@ void NetworkServer::init(IniReaderInterface* ir_intf)
 	itemParser.init(ir_intf);
 	worldParser.init(ir_intf);
 
-	port = (UINT)ir_intf->readIntegerEntry("Port", "Port");
+	port = ir_intf->readPort();
 
 	setOffset(OT_spawnlist, ir_intf->readIntegerEntry("Memory Offsets", "SpawnHeaderAddr"));
 	setOffset(OT_self, ir_intf->readIntegerEntry("Memory Offsets", "CharInfo"));
