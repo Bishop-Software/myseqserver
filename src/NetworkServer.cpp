@@ -45,6 +45,7 @@ NetworkServer::NetworkServer()
 	sockClient	   = INVALID_SOCKET;
 	LastProcess	   = 0;
 	change_process = false;
+	pendingSent	   = 0;
 }
 
 NetworkServer::~NetworkServer(void)
@@ -142,8 +143,8 @@ bool NetworkServer::openListenerSocket(bool service)
 			MessageBox(NULL, "Error: NetworkServer: Listen request failed.", "Listen request failed", 0);
 			return false;
 		}
-		// Switch to Non-Blocking mode
-		WSAAsyncSelect(sockListener, hwnd, 1045, FD_READ | FD_CONNECT | FD_CLOSE | FD_ACCEPT);
+		// Switch to Non-Blocking mode. Accepted client sockets inherit these events.
+		WSAAsyncSelect(sockListener, hwnd, 1045, FD_READ | FD_WRITE | FD_CONNECT | FD_CLOSE | FD_ACCEPT);
 
 		TCHAR active_address[128]{};
 		hostent* localHost;
@@ -257,8 +258,11 @@ void NetworkServer::openClientSocket()
 		strm << "Error: NetworkServer: Error with connection request 0x" << dec << WSAGetLastError() << ends;
 		throw Exception(EXCLEV_ERROR, strm.str());
 	}
-	// Don't carry a half-finished process switch over from the last connection
+	// Don't carry a half-finished process switch or reply over from the last connection
 	change_process = false;
+	pendingOutput.clear();
+	pendingSent = 0;
+	spawnParser.clearNetBuffer();
 
 	zoneName = "StartUp";
 	if (h_MySEQServer)
@@ -426,12 +430,61 @@ QWORD NetworkServer::current_offset(int type)
 	return offsets[(offset_types)type];
 }
 
+bool NetworkServer::sendReply()
+{
+	int numElements		= (int)spawnParser.getNetBufferSize();
+	const char* pHeader = (const char*)&numElements;
+
+	// The number of elements goes first, followed by the array of elements
+	pendingOutput.assign(pHeader, pHeader + sizeof(numElements));
+	if (numElements)
+	{
+		const char* pElements = (const char*)spawnParser.getNetBufferStart();
+		pendingOutput.insert(pendingOutput.end(), pElements, pElements + numElements * sizeof(netBuffer_t));
+		spawnParser.clearNetBuffer();
+	}
+	pendingSent = 0;
+
+	return flushPendingOutput();
+}
+
+bool NetworkServer::flushPendingOutput()
+{
+	while (hasPendingOutput())
+	{
+		int sent = send(sockClient, pendingOutput.data() + pendingSent, (int)(pendingOutput.size() - pendingSent), 0);
+		if (sent == SOCKET_ERROR)
+		{
+			int error = WSAGetLastError();
+			if (error == WSAEWOULDBLOCK)
+				return true; // FD_WRITE tells us when there is room for the rest
+
+			logEvent("Sending to the client failed, error " + std::to_string(error));
+			return false;
+		}
+		pendingSent += sent;
+	}
+	pendingOutput.clear();
+	pendingSent = 0;
+	return true;
+}
+
+bool NetworkServer::hasPendingOutput() const
+{
+	return pendingSent < pendingOutput.size();
+}
+
 bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 {
 	int bytesRecvd, maxLoop;
 	QWORD pTemp, pTemp2;
 	string newZoneName;
-	int numSpawns = 0, numItems = 0, numElements;
+	int numSpawns = 0, numItems = 0;
+
+	// Leave new requests unread until the last reply is fully sent. The FD_WRITE
+	// handler calls back in here once it is.
+	if (hasPendingOutput())
+		return false;
 
 	quickInfo = false;
 
@@ -443,6 +496,10 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 
 	// Wait for request from the client
 	bytesRecvd = recv(sockClient, (char*)&clientRequest, sizeof(clientRequest), 0);
+
+	// Nothing to read after all, e.g. a notification left over from a closed socket
+	if (bytesRecvd == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
+		return false;
 
 	if (bytesRecvd == 0 || bytesRecvd == SOCKET_ERROR || bytesRecvd != sizeof(clientRequest))
 	{
@@ -499,24 +556,13 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 
 		spawnParser.packNetBufferRaw(OPT_process, 0);
 		spawnParser.pushNetBuffer();
-		// First send the number of elements
-		numElements = spawnParser.getNetBufferSize();
-		send(sockClient, (char*)&numElements, sizeof(numElements), 0);
 
-		// Now sent the array of elements
-		if (numElements)
-		{
-			// No process is attached on this path, so there are no spawns/items to count
-			// (that count only happens further down, once a valid process is walked).
-			if (quickInfo)
-				cout << "MySEQServer: sent keep-alive (no valid process)" << endl;
+		// No process is attached on this path, so there are no spawns/items to count
+		// (that count only happens further down, once a valid process is walked).
+		if (quickInfo)
+			cout << "MySEQServer: sending keep-alive (no valid process)" << endl;
 
-			send(sockClient, (char*)spawnParser.getNetBufferStart(), numElements * sizeof(netBuffer_t), 0);
-			spawnParser.clearNetBuffer();
-		}
-
-		return false;
-		// return true;  // return true, if not good receive
+		return !sendReply();
 	}
 
 	// Send get_process requests
@@ -829,21 +875,9 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 	}
 
 	// Send spawn information (most other information is also packed into a spawn structure)
-	numElements = spawnParser.getNetBufferSize();
+	// Show the spawncount (minus the zonename and yourself, if there is targeted mob we will get one extra)
+	if (quickInfo && spawnParser.getNetBufferSize())
+		cout << "MySEQServer: numSpawns(" << dec << numSpawns << ") numItems(" << numItems << ")" << endl;
 
-	// First send the number of elements
-	send(sockClient, (char*)&numElements, sizeof(numElements), 0);
-
-	// Now sent the array of elements
-	if (numElements)
-	{
-		// Show the spawncount (minus the zonename and yourself, if there is targeted mob we will get one extra)
-		if (quickInfo)
-			cout << "MySEQServer: numSpawns(" << dec << numSpawns << ") numItems(" << numItems << ")" << endl;
-
-		send(sockClient, (char*)spawnParser.getNetBufferStart(), numElements * sizeof(netBuffer_t), 0);
-		spawnParser.clearNetBuffer();
-		numSpawns = numItems = 0;
-	}
-	return false;
+	return !sendReply();
 }
