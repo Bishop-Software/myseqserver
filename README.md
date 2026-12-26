@@ -1,0 +1,80 @@
+# MySEQ server
+
+MySEQ server is a Windows program that reads game data from a running EverQuest client and sends it over the network to the [MySEQ client](https://github.com/Bishop-Software/myseqclient). The data includes your zone, character and target, and the spawns and ground items around you.
+
+The server does not draw a map. You need the MySEQ client to see anything.
+
+## Install and start
+
+You need 64-bit Windows 10 or 11 with the **Microsoft Visual C++ Redistributable (x64)**. Many PCs already have it. If the server does not start because `VCRUNTIME140.dll` or `MSVCP140.dll` is missing, [download it from Microsoft](https://aka.ms/vc14/vc_redist.x64.exe) and install it once.
+
+1. Download `myseq.server.<version>.zip` from [Releases](https://github.com/Bishop-Software/myseqserver/releases).
+2. Extract it to its own folder, such as `C:\MySEQ Server`. Keep the ini files next to the program.
+3. Run `MySEQ.server.exe` on the PC that runs EverQuest. It asks for administrator rights, which it needs to read the game's memory.
+4. Start EverQuest and enter the game.
+5. In the MySEQ client, enter the server's address and port under **File > Options**, then choose **File > Connect**.
+
+If the client runs on the same PC, use the address `127.0.0.1`. If it runs on another PC, use the **IP Address** shown in the server window, and allow the server through Windows Firewall. **List** shows all addresses of the PC in the log. The default port is `5555`.
+
+Any device that can reach the port can connect, and there is no password. Only use the server on a network you trust, and do not open the port to the internet.
+
+Only one client can be connected at a time. A new connection replaces the old one.
+
+Closing the window only hides it: the server keeps running in the notification area. Double-click its icon to open the window again. To stop the server, choose **Exit** in the window or in the icon's menu.
+
+## The ini files
+
+| File | Contents |
+| --- | --- |
+| `myseqserver.ini` | The port, and the memory offsets for one build of the EverQuest client |
+| `config.ini` | Whether the server starts minimized |
+| `offsets.ini` | The byte patterns that the Offset Finder searches for |
+
+**Edit Offsets** opens `myseqserver.ini` in Notepad. Choose **Reload** after you save it.
+
+Extracting a new version over the old one replaces all three files. If you changed the port or any other setting, note it first.
+
+## After an EverQuest patch
+
+The offsets tell the server where to find data in the game's memory, and they change when EverQuest is patched. If the offsets do not match your game, the client shows wrong data or none. **Patch** in the server window shows which game build the offsets are for.
+
+Check [Releases](https://github.com/Bishop-Software/myseqserver/releases) for a version with new offsets, or find them yourself:
+
+1. Make a copy of `myseqserver.ini`.
+2. Choose **Offset Finder** in the server window.
+3. If the path to `eqgame.exe` is empty or wrong, choose **Find EQgame.exe** and select the file in your EverQuest folder.
+4. Choose **Scan Primary**, then **Scan Secondary**.
+
+Each scan saves the offsets that changed to `myseqserver.ini` and loads them right away. It does not change offsets marked `Not Found`: the patch changed the game code around them, so their patterns in `offsets.ini` need an update. The scans do not cover the `[WorldInfo Offsets]` and `[GroundItem Offsets]` sections. If only the game time or the ground items are wrong, those need to be updated by hand.
+
+## Command line
+
+| Option | What it does |
+| --- | --- |
+| `-f <file>` | Uses another file instead of `myseqserver.ini`. `config.ini` and `offsets.ini` are then read from the current folder. |
+| `-i` | Installs the server as a Windows service that starts with Windows |
+| `-d` | Removes the service |
+
+## Build
+
+You need Visual Studio 2022 or later with **Desktop development with C++** and **C++ CMake tools for Windows**. Run this from the repository root in a 64-bit developer prompt (**x64 Native Tools Command Prompt for VS**):
+
+```powershell
+cmake -G Ninja -S . -B cmake-build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build cmake-build-release
+```
+
+The program is then in `cmake-build-release`, with copies of the ini files from `resources`. Only x64 is supported.
+
+## Test
+
+Build first, then run both test programs. They do not need EverQuest.
+
+```powershell
+.\cmake-build-release\OffsetScanningTests.exe
+.\cmake-build-release\NetworkServerTests.exe
+```
+
+## License
+
+GPL version 3. See [LICENSE](LICENSE).
