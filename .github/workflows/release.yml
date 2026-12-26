@@ -99,6 +99,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.build.outputs.tag }}
+          # Without this, GitHub tags the default branch (develop), not this commit
+          target_commitish: ${{ github.sha }}
           name: ${{ needs.build.outputs.tag }}
           files: releases/myseq.server.${{ needs.build.outputs.version }}.zip
           generate_release_notes: true
