@@ -367,6 +367,45 @@ void TestComputeClientHash_KnownSha1(EQGameScanner& scanner)
 	DeleteFileA(path.c_str());
 }
 
+// Writes the two ini files and returns the port the server would use. An empty
+// config means that there is no config.ini.
+UINT ReadPortFrom(const std::string& config, const std::string& portSection)
+{
+	std::string iniPath	   = MakeTempFilePath(".ini");
+	std::string configPath = MakeTempFilePath(".config.ini");
+	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\n" + portSection);
+	if (!config.empty())
+		WriteTextFile(configPath, config);
+
+	IniReader ini;
+	ini.openFile(iniPath);
+	ini.openConfigFile(configPath);
+	UINT port = ini.readPort();
+
+	DeleteFileA(iniPath.c_str());
+	DeleteFileA(configPath.c_str());
+	return port;
+}
+
+void TestReadPort()
+{
+	const std::string oldPlace = "[Port]\nport=6001\n";
+
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=6002\n", oldPlace), 6002);
+
+	// Setups from before 3.1.0 have no port in config.ini, or no config.ini
+	CHECK_EQ(ReadPortFrom("[Server]\nStartMinimized=1\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("", oldPlace), 6001);
+
+	// Values that are not a port are skipped
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=70000\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=-1\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=abc\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("", "[Port]\nport=70000\n"), 5555);
+
+	CHECK_EQ(ReadPortFrom("", ""), 5555);
+}
+
 void TestComputeClientHash_MissingFileReturnsEmpty(EQGameScanner& scanner)
 {
 	scanner.setExe((TCHAR*)MakeTempFilePath(".missing").c_str());
@@ -394,6 +433,7 @@ int main()
 	TestFindBuildString_NoBannerReturnsEmpty(scanner);
 	TestComputeClientHash_KnownSha1(scanner);
 	TestComputeClientHash_MissingFileReturnsEmpty(scanner);
+	TestReadPort();
 
 	std::cout << (g_checks - g_failures) << "/" << g_checks << " checks passed" << std::endl;
 	return g_failures == 0 ? 0 : 1;

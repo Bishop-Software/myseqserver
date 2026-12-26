@@ -26,13 +26,20 @@ Closing the window only hides it: the server keeps running in the notification a
 
 | File | Contents |
 | --- | --- |
-| `myseqserver.ini` | The port, and the memory offsets for one build of the EverQuest client |
-| `config.ini` | Whether the server starts minimized |
+| `myseqserver.ini` | The memory offsets for one build of the EverQuest client |
+| `config.ini` | Your settings: the port, and whether the server starts minimized |
 | `offsets.ini` | The byte patterns that the Offset Finder searches for |
 
 **Edit Offsets** opens `myseqserver.ini` in Notepad. Choose **Reload** after you save it.
 
-Extracting a new version over the old one replaces all three files. If you changed the port or any other setting, note it first.
+The download does not contain `config.ini`, because the server uses the defaults without it. To change the port, create `config.ini` next to the program with this text, or add the `Port` line if you already have the file. Then choose **Reload**.
+
+```ini
+[Server]
+Port=5556
+```
+
+Extracting a new version over the old one replaces `myseqserver.ini` and `offsets.ini`, but keeps your `config.ini`. Up to version 3.0.3, the port was in `myseqserver.ini`. If you changed it there, move it to `config.ini` before you upgrade.
 
 ## After an EverQuest patch
 

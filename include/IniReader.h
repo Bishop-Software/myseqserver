@@ -40,6 +40,10 @@ public:
 	virtual bool writeStringEntry(const string& section, const string& entry, const string& value, bool config = false) = 0;
 
 	virtual string readEscapeStrings(const string& section, const string& entry) = 0;
+
+	// The port to listen on: [Server] Port in config.ini, else [Port] Port in
+	// myseqserver.ini (the only place before 3.1.0), else the default.
+	virtual UINT readPort() = 0;
 };
 
 class IniReader : public IniReaderInterface
@@ -75,6 +79,8 @@ public:
 	QWORD readIntegerEntry(const string& section, const string& entry, bool config = false) override;
 
 	bool writeStringEntry(const string& section, const string& entry, const string& value, bool config = false) override;
+
+	UINT readPort() override;
 
 	string GetPatchDate();
 
