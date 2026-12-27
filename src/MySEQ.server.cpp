@@ -180,7 +180,7 @@ void WINAPI ServiceMain(DWORD, LPTSTR*)
 
 		iniReader.openFile(iniFile);
 		iniReader.openConfigFile(configIniFile);
-		iniReader.openOffsetsFile(offsetsIniFile);
+		iniReader.openOffsetsFile(patternsIniFile);
 
 		netServer.init(&iniReader);
 
@@ -199,7 +199,7 @@ void WINAPI ServiceMain(DWORD, LPTSTR*)
 
 		iniReader.openConfigFile(configIniFile);
 
-		iniReader.openOffsetsFile(offsetsIniFile);
+		iniReader.openOffsetsFile(patternsIniFile);
 
 		netServer.init(&iniReader);
 
@@ -487,7 +487,7 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	iniReader.openConfigFile(configIniFile);
 
-	iniReader.openOffsetsFile(offsetsIniFile);
+	iniReader.openOffsetsFile(patternsIniFile);
 
 	netServer.hwnd = h_Main;
 
@@ -1115,7 +1115,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				// reload offsets
 				iniReader.openFile(iniFile);
 				iniReader.openConfigFile(configIniFile);
-				iniReader.openOffsetsFile(offsetsIniFile);
+				iniReader.openOffsetsFile(patternsIniFile);
 				bool portApplied = ApplyIniFiles();
 
 				RecheckGameBuild();
@@ -1642,8 +1642,8 @@ void ReadArgs(int argc, char* argv[])
 		}
 		GetCurrentDirectory(_MAX_PATH, configIniFile);
 		strcat_s(configIniFile, "\\config.ini");
-		GetCurrentDirectory(_MAX_PATH, offsetsIniFile);
-		strcat_s(offsetsIniFile, "\\offsets.ini");
+		GetCurrentDirectory(_MAX_PATH, patternsIniFile);
+		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
 	}
 	else if (arg == "-k")
 	{
@@ -1655,11 +1655,11 @@ void ReadArgs(int argc, char* argv[])
 		mypath					= string(AppPath).substr(0, index);
 		string(mypath)._Copy_s(iniFile, MAX_PATH, index, 0);
 		string(mypath)._Copy_s(configIniFile, _MAX_PATH, index, 0);
-		string(mypath)._Copy_s(offsetsIniFile, _MAX_PATH, index, 0);
+		string(mypath)._Copy_s(patternsIniFile, _MAX_PATH, index, 0);
 
 		strcat_s(iniFile, "\\myseqserver.ini");
 		strcat_s(configIniFile, "\\config.ini");
-		strcat_s(offsetsIniFile, "\\offsets.ini");
+		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
 
 		// Set by InstallService. Services installed by 3.0.3 or older don't have it.
 		if (argc > 2)
@@ -1692,11 +1692,11 @@ void ReadArgs(int argc, char* argv[])
 		mypath					= string(AppPath).substr(0, index);
 		string(mypath)._Copy_s(iniFile, MAX_PATH, index, 0);
 		string(mypath)._Copy_s(configIniFile, _MAX_PATH, index, 0);
-		string(mypath)._Copy_s(offsetsIniFile, _MAX_PATH, index, 0);
+		string(mypath)._Copy_s(patternsIniFile, _MAX_PATH, index, 0);
 
 		strcat_s(iniFile, "\\myseqserver.ini");
 		strcat_s(configIniFile, "\\config.ini");
-		strcat_s(offsetsIniFile, "\\offsets.ini");
+		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
 
 		TCHAR appData[MAX_PATH];
 		if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_APPDATA, NULL, 0, appData)))

@@ -51,6 +51,10 @@ public:
 // was used up to 3.0.3. Returns oldConfig if the folder can't be created.
 string prepareConfigFile(const string& folder, const string& oldConfig);
 
+// Returns the path of the file with the byte patterns in the given folder:
+// patterns.ini, or offsets.ini (its name up to 3.1.0) if only that one exists.
+string findPatternsFile(const string& folder);
+
 // For offsets that the Offset Finder can't find. They rarely change, so the
 // server has built-in values for them. An entry in myseqserver.ini, even 0, goes first.
 QWORD readOffsetEntry(IniReaderInterface* ir_intf, const string& section, const string& entry, QWORD defaultValue);

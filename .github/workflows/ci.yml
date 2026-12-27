@@ -114,7 +114,7 @@ jobs:
             exit 1
           fi
           actual=$(unzip -Z1 "$zip_path" | sort)
-          expected=$(printf '%s\n' "MySEQ.server.exe" "offsets.ini" "LICENSE" | sort)
+          expected=$(printf '%s\n' "MySEQ.server.exe" "patterns.ini" "LICENSE" | sort)
           if [ "$actual" != "$expected" ]; then
             echo "::error::Release zip contents don't match what's expected"
             echo "--- expected ---"
