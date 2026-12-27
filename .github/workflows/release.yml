@@ -74,7 +74,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-build
-          path: cmake-build-release\MySEQ.server.exe
+          path: cmake-build-release\server.exe
           retention-days: 1
 
   release:

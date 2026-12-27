@@ -10,7 +10,7 @@ You need 64-bit Windows 10 or 11 with the **Microsoft Visual C++ Redistributable
 
 1. Download `myseq.server.<version>.zip` from [Releases](https://github.com/Bishop-Software/myseqserver/releases).
 2. Extract it to its own folder, such as `C:\MySEQ Server`. Keep `patterns.ini` next to the program.
-3. Run `MySEQ.server.exe` on the PC that runs EverQuest. It asks for administrator rights, which it needs to read the game's memory.
+3. Run `server.exe` on the PC that runs EverQuest. It asks for administrator rights, which it needs to read the game's memory.
 4. The first time, the **Offset Finder** opens. Choose **Find EQgame.exe** and select the file in your EverQuest folder. Then choose **Scan Primary** and **Scan Secondary**.
 5. Start EverQuest and enter the game.
 6. In the MySEQ client, enter the server's address and port under **File > Options**, then choose **File > Connect**.
