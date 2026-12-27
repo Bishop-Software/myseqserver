@@ -41,6 +41,11 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <!-- MySEQ.server.rc already embeds the manifest (id 1), so a generated one is a
+         duplicate-resource link error. This only works in a PropertyGroup, not under Link. -->
+    <GenerateManifest>false</GenerateManifest>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <LinkIncremental>false</LinkIncremental>
     <TargetName>server</TargetName>
@@ -73,10 +78,6 @@
       <LinkTimeCodeGeneration>
       </LinkTimeCodeGeneration>
       <OutputFile>$(OutDir)server.exe</OutputFile>
-      <!-- The manifest is embedded as a raw RT_MANIFEST resource (id 1) in
-           MySEQ.server.rc instead, so the linker must not also generate one -
-           two manifest resources at id 1 is a duplicate-resource link error. -->
-      <GenerateManifest>false</GenerateManifest>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -106,14 +107,10 @@
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
       <IgnoreSpecificDefaultLibraries>
       </IgnoreSpecificDefaultLibraries>
-      <!-- requireAdministrator now comes from resources\MySEQ.server.admin.manifest,
-           embedded as a raw RT_MANIFEST resource (id 1) in MySEQ.server.rc under
-           #ifdef NDEBUG. GenerateManifest must stay off here too, otherwise the
-           linker's own auto-generated manifest collides with it (duplicate
-           resource at id 1). -->
-      <GenerateManifest>false</GenerateManifest>
     </Link>
     <ResourceCompile>
+      <!-- Makes MySEQ.server.rc pick the manifest that asks for administrator rights -->
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(ProjectDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
   </ItemDefinitionGroup>
