@@ -3,7 +3,7 @@
  * EQGameScanner::findEQPointerOffset / findEQAbsolutePointer (which
  * findEQAbsolutePointer's PE-header handling and compareData's x/?/t
  * matching all run through), plus the IniReader::readEscapeStrings
- * decoder that turns an offsets.ini "Pattern=\x01\x48..." string into the
+ * decoder that turns an patterns.ini "Pattern=\x01\x48..." string into the
  * raw bytes those functions are handed.
  *
  * No real eqgame.exe is needed: each test builds a small synthetic PE32+
@@ -132,7 +132,7 @@ std::vector<BYTE> BuildSyntheticPE(QWORD imageBase, QWORD sectionRVA, QWORD sect
 const QWORD kImageBase		 = 0x140000000ULL;
 const QWORD kSectionRVA		 = 0x1000;
 const QWORD kSectionVSize	 = 0x2000;
-const QWORD kSectionStart	 = 0x400; // matches this repo's own offsets.ini convention
+const QWORD kSectionStart	 = 0x400; // matches this repo's own patterns.ini convention
 const QWORD kSectionSize	 = 0x2000;
 const std::size_t kBlockSize = 0x2000;
 
@@ -212,7 +212,7 @@ void TestFindEQPointerOffset_ImplausibleValueIsRejected(EQGameScanner& scanner)
 
 void TestFindEQAbsolutePointer_ResolvesRipRelative(EQGameScanner& scanner)
 {
-	// Same shape as offsets.ini's real ZoneAddr pattern: lea reg,[rip+disp32]
+	// Same shape as patterns.ini's real ZoneAddr pattern: lea reg,[rip+disp32]
 	// immediately followed by another instruction. disp32=0x500 is chosen
 	// so the resolved address lands inside the synthetic section.
 	std::vector<std::pair<QWORD, std::vector<BYTE>>> patches = {
@@ -472,6 +472,26 @@ void TestPrepareConfigFile()
 	RemoveDirectoryA(folder.c_str());
 }
 
+// #81: patterns.ini was called offsets.ini up to 3.1.0
+void TestFindPatternsFile()
+{
+	const std::string folder   = MakeTempFilePath(".patterns");
+	const std::string patterns = folder + "\\patterns.ini";
+	const std::string oldName  = folder + "\\offsets.ini";
+	CHECK(CreateDirectoryA(folder.c_str(), NULL) != 0);
+
+	CHECK(findPatternsFile(folder) == patterns);
+	WriteTextFile(oldName, "[ZoneAddr]\n");
+	CHECK(findPatternsFile(folder) == oldName);
+	WriteTextFile(patterns, "[ZoneAddr]\n");
+	CHECK(findPatternsFile(folder) == patterns);
+
+	DeleteFileA(oldName.c_str());
+	CHECK(findPatternsFile(folder) == patterns);
+	DeleteFileA(patterns.c_str());
+	RemoveDirectoryA(folder.c_str());
+}
+
 const char* const kPrimaryNames[] = {"ZoneAddr", "SpawnHeaderAddr", "CharInfo", "TargetAddr", "ItemsAddr", "WorldAddr"};
 const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type", "SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
 
@@ -492,7 +512,7 @@ QWORD CapturedValue(const std::string& pattern, const std::string& mask)
 }
 
 // #74: both scans create a complete myseqserver.ini from nothing. The game file
-// here holds the example bytes of every pattern in the real offsets.ini.
+// here holds the example bytes of every pattern in the real patterns.ini.
 void TestScansCreateIniFile(EQGameScanner& scanner)
 {
 	const std::string iniPath = MakeTempFilePath(".ini");
@@ -500,7 +520,7 @@ void TestScansCreateIniFile(EQGameScanner& scanner)
 
 	IniReader ini;
 	ini.openFile(iniPath);
-	ini.openOffsetsFile(RESOURCES_DIR "/offsets.ini");
+	ini.openOffsetsFile(RESOURCES_DIR "/patterns.ini");
 	CHECK(ini.GetPatchDate().empty());
 
 	static NetworkServer server;
@@ -565,7 +585,7 @@ void TestScansAfterPatch(EQGameScanner& scanner)
 	static NetworkServer server;
 	server.h_MySEQServer = NULL;
 	IniReader ini;
-	ini.openOffsetsFile(RESOURCES_DIR "/offsets.ini");
+	ini.openOffsetsFile(RESOURCES_DIR "/patterns.ini");
 
 	// Without a hash there is nothing to compare
 	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\n");
@@ -670,6 +690,7 @@ int main()
 	TestReadPort();
 	TestWritePort();
 	TestPrepareConfigFile();
+	TestFindPatternsFile();
 	TestScansCreateIniFile(scanner);
 	TestScansAfterPatch(scanner);
 	TestDefaultOffsets();

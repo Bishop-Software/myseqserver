@@ -9,7 +9,7 @@ The server does not draw a map. You need the MySEQ client to see anything.
 You need 64-bit Windows 10 or 11 with the **Microsoft Visual C++ Redistributable (x64)**. Many PCs already have it. If the server does not start because `VCRUNTIME140.dll` or `MSVCP140.dll` is missing, [download it from Microsoft](https://aka.ms/vc14/vc_redist.x64.exe) and install it once.
 
 1. Download `myseq.server.<version>.zip` from [Releases](https://github.com/Bishop-Software/myseqserver/releases).
-2. Extract it to its own folder, such as `C:\MySEQ Server`. Keep `offsets.ini` next to the program.
+2. Extract it to its own folder, such as `C:\MySEQ Server`. Keep `patterns.ini` next to the program.
 3. Run `MySEQ.server.exe` on the PC that runs EverQuest. It asks for administrator rights, which it needs to read the game's memory.
 4. The first time, the **Offset Finder** opens. Choose **Find EQgame.exe** and select the file in your EverQuest folder. Then choose **Scan Primary** and **Scan Secondary**.
 5. Start EverQuest and enter the game.
@@ -29,7 +29,7 @@ Closing the window only hides it: the server keeps running in the notification a
 | --- | --- |
 | `myseqserver.ini` | The memory offsets for your build of the EverQuest client. The Offset Finder creates this file. |
 | `server-config.ini` | Your settings: the port, and whether the server starts minimized. This file is in `%APPDATA%\MySEQ`. |
-| `offsets.ini` | The byte patterns that the Offset Finder searches for |
+| `patterns.ini` | The byte patterns that the Offset Finder searches for |
 
 If `myseqserver.ini` is missing or has no offsets, the server opens the Offset Finder when it starts. Until both scans are done, the client gets no game data.
 
@@ -42,7 +42,7 @@ To change the port, choose **Change** next to it in the server window. The serve
 Port=5556
 ```
 
-Extracting a new version over the old one replaces `offsets.ini`, but keeps your `myseqserver.ini`. Your settings are in another folder, so they are not affected.
+Extracting a new version over the old one replaces `patterns.ini`, but keeps your `myseqserver.ini`. `patterns.ini` was called `offsets.ini` up to 3.1.0, so you can delete an old `offsets.ini`. Your settings are in another folder, so they are not affected.
 
 Up to version 3.0.3, the settings were in `config.ini` next to the program. The first time you start a newer version, it copies them to `server-config.ini`, and no longer uses the old file. The port was in `myseqserver.ini`. A port that you set there still works, unless `server-config.ini` has one too.
 
@@ -59,13 +59,13 @@ To scan the new `eqgame.exe`:
 3. The path is filled in if EverQuest is running. If it is empty or wrong, choose **Find EQgame.exe** and select the file in your EverQuest folder.
 4. Choose **Scan Primary**, then **Scan Secondary**.
 
-Each scan saves the offsets that changed to `myseqserver.ini` and loads them right away. It does not change offsets marked `Not Found`: the patch changed the game code around them, so their patterns in `offsets.ini` need an update. Check [Releases](https://github.com/Bishop-Software/myseqserver/releases) for a version with new patterns. The scans do not cover the `[WorldInfo Offsets]` and `[GroundItem Offsets]` sections, which rarely change. The server has built-in values for entries that are not in the file. If only the game time or the ground items are wrong, add the correct values by hand.
+Each scan saves the offsets that changed to `myseqserver.ini` and loads them right away. It does not change offsets marked `Not Found`: the patch changed the game code around them, so their patterns in `patterns.ini` need an update. Check [Releases](https://github.com/Bishop-Software/myseqserver/releases) for a version with new patterns. The scans do not cover the `[WorldInfo Offsets]` and `[GroundItem Offsets]` sections, which rarely change. The server has built-in values for entries that are not in the file. If only the game time or the ground items are wrong, add the correct values by hand.
 
 ## Command line
 
 | Option | What it does |
 | --- | --- |
-| `-f <file>` | Uses another file instead of `myseqserver.ini`. The settings and `offsets.ini` are then read from the current folder, with the settings in `config.ini`. |
+| `-f <file>` | Uses another file instead of `myseqserver.ini`. The settings and `patterns.ini` are then read from the current folder, with the settings in `config.ini`. |
 | `-i` | Installs the server as a Windows service that starts with Windows. The service uses the settings of the user who installs it. If you installed it with version 3.0.3 or older, install it again. |
 | `-d` | Removes the service |
 

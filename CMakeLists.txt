@@ -40,12 +40,12 @@ if (MSVC)
     target_link_options(MySEQ.server PRIVATE /MANIFEST:NO)
 endif()
 
-# MySEQ.server looks for its .ini files next to the executable. Only offsets.ini
+# MySEQ.server looks for its .ini files next to the executable. Only patterns.ini
 # is needed to start, so copy it into the build output. The Offset
 # Finder creates myseqserver.ini there. The settings are in AppData.
 add_custom_command(TARGET MySEQ.server POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_SOURCE_DIR}/resources/offsets.ini"
+        "${CMAKE_SOURCE_DIR}/resources/patterns.ini"
         "$<TARGET_FILE_DIR:MySEQ.server>"
 )
 
