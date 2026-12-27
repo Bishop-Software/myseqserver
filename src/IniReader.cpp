@@ -55,10 +55,8 @@ void IniReader::openFile(const string& _filename)
 	if (patchDate == "")
 
 	{
-		MessageBox(NULL, "Error: Invalid INI file", "Error Loading INI file", 0);
-		ostrstream strm;
-		strm << "Error: IniReader: Invalid INI file " << filename << ends;
-		throw Exception(EXCLEV_ERROR, strm.str());
+		// Not an error: the Offset Finder creates the file or fills it in
+		cout << "IniReader: No patch date in " << filename << endl;
 	}
 
 	else
@@ -81,6 +79,9 @@ void IniReader::openFile(const string& _filename)
 
 string IniReader::GetPatchDisplay() const
 {
+	if (patchDate.empty())
+		return "Unknown";
+
 	static const string kBanner = "Release Client #";
 	if (buildString.compare(0, kBanner.size(), kBanner) != 0)
 		return patchDate;
@@ -231,6 +232,11 @@ QWORD IniReader::readIntegerEntry(const string& section, const string& entry, bo
 	}
 
 	return rtn;
+}
+
+QWORD readOffsetEntry(IniReaderInterface* ir_intf, const string& section, const string& entry, QWORD defaultValue)
+{
+	return ir_intf->readStringEntry(section, entry).empty() ? defaultValue : ir_intf->readIntegerEntry(section, entry);
 }
 
 UINT IniReader::readPort()

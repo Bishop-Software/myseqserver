@@ -37,21 +37,21 @@ void Item::init(IniReaderInterface* ir_intf)
 
 {
 
-	setOffset(OT_prev, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "PrevOffset"), "Previous");
+	setOffset(OT_prev, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "PrevOffset", 0x0), "Previous");
 
-	setOffset(OT_next, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "NextOffset"), "Next");
+	setOffset(OT_next, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "NextOffset", 0x8), "Next");
 
-	setOffset(OT_id, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "IdOffset"), "ID");
+	setOffset(OT_id, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "IdOffset", 0x10), "ID");
 
-	setOffset(OT_dropid, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "DropIdOffset"), "Drop ID");
+	setOffset(OT_dropid, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "DropIdOffset", 0x18), "Drop ID");
 
-	setOffset(OT_x, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "XOffset"), "X");
+	setOffset(OT_x, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "XOffset", 0x8c), "X");
 
-	setOffset(OT_y, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "YOffset"), "Y");
+	setOffset(OT_y, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "YOffset", 0x90), "Y");
 
-	setOffset(OT_z, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "ZOffset"), "Z");
+	setOffset(OT_z, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "ZOffset", 0x94), "Z");
 
-	setOffset(OT_name, (UINT)ir_intf->readIntegerEntry("GroundItem Offsets", "NameOffset"), "Model Name");
+	setOffset(OT_name, (UINT)readOffsetEntry(ir_intf, "GroundItem Offsets", "NameOffset", 0x38), "Model Name");
 
 	// Determine how many bytes we should read at item in memory
 

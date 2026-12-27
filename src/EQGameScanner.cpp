@@ -536,7 +536,7 @@ bool EQGameScanner::ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, Netwo
 		outputStream << "ClientHash=" << clientHash << "\r\n";
 		outputStream << "BuildString=" << buildString << "\r\n\r\n";
 		outputStream << "[Port]\r\n";
-		UINT ini_port = (UINT)ir_intf->readIntegerEntry("Port", "Port");
+		UINT ini_port = ir_intf->readPort();
 		outputStream << "Port=" << ini_port << "\r\n\r\n";
 	}
 

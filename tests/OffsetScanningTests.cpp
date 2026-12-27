@@ -19,6 +19,7 @@
 
 #include "EQGameScanner.h"
 #include "IniReader.h"
+#include "NetworkServer.h"
 
 #include <fstream>
 #include <iostream>
@@ -406,6 +407,121 @@ void TestReadPort()
 	CHECK_EQ(ReadPortFrom("", ""), 5555);
 }
 
+const char* const kPrimaryNames[] = {"ZoneAddr", "SpawnHeaderAddr", "CharInfo", "TargetAddr", "ItemsAddr", "WorldAddr"};
+const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type",
+	"SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
+
+// The little-endian value of the bytes that the mask marks with 't'
+QWORD CapturedValue(const std::string& pattern, const std::string& mask)
+{
+	QWORD value = 0;
+	int shift	= 0;
+	for (size_t i = 0; i < mask.size() && i < pattern.size(); i++)
+	{
+		if (mask[i] == 't')
+		{
+			value |= (QWORD)(BYTE)pattern[i] << shift;
+			shift += 8;
+		}
+	}
+	return value;
+}
+
+// #74: both scans create a complete myseqserver.ini from nothing. The game file
+// here holds the example bytes of every pattern in the real offsets.ini.
+void TestScansCreateIniFile(EQGameScanner& scanner)
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	const std::string exePath = MakeTempFilePath(".exe");
+
+	IniReader ini;
+	ini.openFile(iniPath);
+	ini.openOffsetsFile(RESOURCES_DIR "/offsets.ini");
+	CHECK(ini.GetPatchDate().empty());
+
+	static NetworkServer server;
+	server.h_MySEQServer = NULL;
+	server.init(&ini);
+	CHECK(!server.hasOffsets());
+
+	std::vector<std::pair<QWORD, std::vector<BYTE>>> patches;
+	auto addPattern = [&](const std::string& section)
+	{
+		std::string pattern = ini.readEscapeStrings(section, "Pattern");
+		CHECK(!pattern.empty());
+		patches.push_back({kSectionStart + 0x40 + patches.size() * 0x80, BytesOf(pattern.data(), pattern.size())});
+	};
+	for (const char* name : kPrimaryNames)
+		addPattern(name);
+	for (const char* name : kSpawnNames)
+		addPattern("SpawnInfo" + std::string(name) + "Offset");
+
+	// The section is large in memory, so that the primary offsets point into it
+	WriteBinaryFile(exePath, BuildSyntheticPE(kImageBase, kSectionRVA, 0x4000000, kSectionStart, kSectionSize, patches));
+	scanner.setExe((TCHAR*)exePath.c_str());
+
+	// One scan is not enough
+	CHECK(scanner.ScanExecutable(NULL, &ini, &server, true));
+	ini.openFile(iniPath);
+	server.init(&ini);
+	CHECK(!ini.GetPatchDate().empty());
+	CHECK(!server.hasOffsets());
+
+	CHECK(scanner.ScanSecondary(NULL, &ini, &server, true));
+	ini.openFile(iniPath);
+	server.init(&ini);
+	CHECK(server.hasOffsets());
+
+	for (const char* name : kPrimaryNames)
+		CHECK(ini.readIntegerEntry("Memory Offsets", name) > kImageBase);
+	for (const char* name : kSpawnNames)
+	{
+		std::string section = "SpawnInfo" + std::string(name) + "Offset";
+		CHECK_EQ(ini.readIntegerEntry("SpawnInfo Offsets", std::string(name) + "Offset"),
+			CapturedValue(ini.readEscapeStrings(section, "Pattern"), ini.readStringEntry(section, "Mask", true)));
+	}
+
+	DeleteFileA(iniPath.c_str());
+	DeleteFileA(exePath.c_str());
+}
+
+// The scans don't cover the world and ground item offsets, so these have defaults
+void TestDefaultOffsets()
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	IniReader noIni;
+	noIni.openFile(iniPath);
+
+	World world;
+	world.init(&noIni);
+	CHECK_EQ(world.offsets[World::OT_hour], 8);
+	CHECK_EQ(world.offsets[World::OT_minute], 9);
+	CHECK_EQ(world.offsets[World::OT_day], 10);
+	CHECK_EQ(world.offsets[World::OT_month], 11);
+	CHECK_EQ(world.offsets[World::OT_year], 12);
+
+	Item item;
+	item.init(&noIni);
+	CHECK_EQ(item.offsets[Item::OT_prev], 0);
+	CHECK_EQ(item.offsets[Item::OT_next], 0x8);
+	CHECK_EQ(item.offsets[Item::OT_id], 0x10);
+	CHECK_EQ(item.offsets[Item::OT_dropid], 0x18);
+	CHECK_EQ(item.offsets[Item::OT_name], 0x38);
+	CHECK_EQ(item.offsets[Item::OT_x], 0x8c);
+	CHECK_EQ(item.offsets[Item::OT_y], 0x90);
+	CHECK_EQ(item.offsets[Item::OT_z], 0x94);
+
+	// Values in the file go first, also if they are 0
+	WriteTextFile(iniPath, "[WorldInfo Offsets]\nWorldHourOffset=0x20\n[GroundItem Offsets]\nNextOffset=0\n");
+	world.init(&noIni);
+	item.init(&noIni);
+	CHECK_EQ(world.offsets[World::OT_hour], 0x20);
+	CHECK_EQ(world.offsets[World::OT_minute], 9);
+	CHECK_EQ(item.offsets[Item::OT_next], 0);
+
+	DeleteFileA(iniPath.c_str());
+}
+
 void TestComputeClientHash_MissingFileReturnsEmpty(EQGameScanner& scanner)
 {
 	scanner.setExe((TCHAR*)MakeTempFilePath(".missing").c_str());
@@ -434,6 +550,8 @@ int main()
 	TestComputeClientHash_KnownSha1(scanner);
 	TestComputeClientHash_MissingFileReturnsEmpty(scanner);
 	TestReadPort();
+	TestScansCreateIniFile(scanner);
+	TestDefaultOffsets();
 
 	std::cout << (g_checks - g_failures) << "/" << g_checks << " checks passed" << std::endl;
 	return g_failures == 0 ? 0 : 1;

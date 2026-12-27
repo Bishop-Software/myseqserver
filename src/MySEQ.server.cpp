@@ -116,6 +116,8 @@ BOOL WINAPI CtrlHandler(DWORD dwCtrlType);
 
 void DoDebugLoop(void*);
 
+static void ShowPatch();
+
 // Services Functions
 void WINAPI ServiceMain(DWORD argc, LPTSTR* argv);
 
@@ -191,7 +193,7 @@ void WINAPI ServiceMain(DWORD, LPTSTR*)
 
 		netServer.init(&iniReader);
 
-		if (memReader.openFirstProcess("eqgame"))
+		if (netServer.hasOffsets() && memReader.openFirstProcess("eqgame"))
 		{
 			netServer.enterReceiveLoop(&memReader);
 		}
@@ -489,13 +491,22 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 		server_status = 1;
 		if (h_MySEQServer)
 		{
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, iniReader.GetPatchDisplay().c_str());
+			ShowPatch();
 			SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Listening");
 			SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, "");
 			SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, "");
 		}
 
-		if (iniReader.GetStartMinimized())
+		if (!netServer.hasOffsets())
+		{
+			cout << "MySEQServer: No offsets in " << iniFile << endl;
+			netServer.logEvent("No offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+			Restore();
+			// Opens the Offset Finder once the message loop runs
+			if (h_MySEQServer)
+				PostMessage(h_MySEQServer, WM_COMMAND, MAKEWPARAM(IDC_BUTTON4, BN_CLICKED), 0);
+		}
+		else if (iniReader.GetStartMinimized())
 		{
 			Minimize();
 		}
@@ -775,7 +786,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					break;
 
 				case FD_READ: // Incoming data to receive
-					if (memReader.isValid())
+					if (memReader.isValid() && netServer.hasOffsets())
 					{
 						// we have a good eqgame.exe process
 						check_delay	 = 0;
@@ -787,10 +798,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					else
 					{
 						if (server_status != 1 && h_MySEQServer)
-							SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Connected (no EQ)");
+							SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, netServer.hasOffsets() ? "Connected (no EQ)" : "No offsets");
 						server_status = 1;
 						check_delay	  = (check_delay + 1) % 10;
-						if (check_delay == 2)
+						if (check_delay == 2 && !memReader.isValid())
 						{
 							if (!memReader.openFirstProcess("eqgame", false))
 							{
@@ -825,13 +836,14 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					netServer.closeClientSocket();
 					netServer.openClientSocket();
 					lastDataTick = GetTickCount64();
-					if (memReader.getCurrentPID() == 0)
+					if (memReader.getCurrentPID() == 0 || !netServer.hasOffsets())
 						server_status = 1;
 					else
 						server_status = 2;
 					if (h_MySEQServer)
 					{
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, server_status == 2 ? "Connected" : "Connected (no EQ)");
+						SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, server_status == 2 ? "Connected" : netServer.hasOffsets() ? "Connected (no EQ)"
+																																 : "No offsets");
 						check_delay = 0;
 					}
 				}
@@ -1084,30 +1096,23 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			if (LOWORD(wParam) == IDC_BUTTON2)
 			{
 				// reload offsets
-				try
-				{
-					iniReader.openFile(iniFile);
-					iniReader.openConfigFile(configIniFile);
-					iniReader.openOffsetsFile(offsetsIniFile);
-					netServer.init(&iniReader);
+				iniReader.openFile(iniFile);
+				iniReader.openConfigFile(configIniFile);
+				iniReader.openOffsetsFile(offsetsIniFile);
+				netServer.init(&iniReader);
 
-					// close and reopen listener socket, in case port changed
-					netServer.closeListenerSocket();
-					running = netServer.openListenerSocket(false);
+				// close and reopen listener socket, in case port changed
+				netServer.closeListenerSocket();
+				running = netServer.openListenerSocket(false);
 
-					// update patch date in GUI
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, iniReader.GetPatchDisplay().c_str());
+				ShowPatch();
 
-					if (running)
-						netServer.logEvent("Reload: offsets and config reloaded successfully");
-					else
-						netServer.logEvent("Reload: config reloaded, but the listener failed to reopen (check the port)");
-				}
-				catch (Exception& ex)
-				{
-					netServer.logEvent("Reload failed: " + string(ex));
-					running = false;
-				}
+				if (!running)
+					netServer.logEvent("Reload: config reloaded, but the listener failed to reopen (check the port)");
+				else if (!netServer.hasOffsets())
+					netServer.logEvent("Reload: no offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+				else
+					netServer.logEvent("Reload: offsets and config reloaded successfully");
 			}
 			if (LOWORD(wParam) == IDC_BUTTON3)
 			{
@@ -1298,6 +1303,12 @@ private:
 	HCURSOR previousCursor;
 };
 
+// Shows which game build the offsets are for in the server dialog
+static void ShowPatch()
+{
+	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, netServer.hasOffsets() ? iniReader.GetPatchDisplay().c_str() : "None - run the Offset Finder");
+}
+
 // Both Offset Finder scans write any changed offsets straight to the ini
 // (EQGameScanner::ScanExecutable/ScanSecondary with write_out); when one
 // did, reload so the running server picks the new values up, then report
@@ -1310,23 +1321,27 @@ static void FinishOffsetScan(HWND hDlg, bool written)
 		return;
 	}
 
-	if (!written)
+	// The primary scan writes the patch date even if no offset changed
+	iniReader.openFile(iniFile);
+
+	if (written)
 	{
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets changed - nothing written. See the log above for details.");
-		return;
+		// reload offsets
+		netServer.init(&iniReader);
+
+		// close and reopen listener socket, in case port changed
+		netServer.closeListenerSocket();
+		running = netServer.openListenerSocket(false);
 	}
 
-	// reload offsets
-	iniReader.openFile(iniFile);
-	netServer.init(&iniReader);
+	ShowPatch();
 
-	// close and reopen listener socket, in case port changed
-	netServer.closeListenerSocket();
-	running = netServer.openListenerSocket(false);
-
-	// update patch date in GUI
-	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, iniReader.GetPatchDisplay().c_str());
-	SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Changed offsets written to the ini file and reloaded.");
+	if (!netServer.hasOffsets())
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Offsets are still missing. Run both scans, and check the log above for \"Not Found\".");
+	else if (written)
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Changed offsets written to the ini file and reloaded.");
+	else
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets changed - nothing written. See the log above for details.");
 }
 
 INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
@@ -1347,6 +1362,9 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 
 			if (eqFileName[0] != _T('\0'))
 				SetDlgItemText(hDlg, IDC_EQFILENAME, eqFileName);
+
+			if (!netServer.hasOffsets())
+				SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets yet. Find EQgame.exe, then choose Scan Primary and Scan Secondary.");
 
 			return TRUE;
 		}
