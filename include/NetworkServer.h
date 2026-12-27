@@ -126,7 +126,10 @@ public:
 
 		IPT_setproc = 0x40,
 
-		IPT_world = 0x80
+		IPT_world = 0x80,
+
+		// Only answered when it is the whole request
+		IPT_version = 0x100
 
 	};
 
@@ -148,11 +151,17 @@ public:
 
 		OPT_world = 0x08,
 
+		OPT_version = 0x09,
+
 		OPT_self = 0xFD
 
 	};
 
 public:
+	// Raise this when a client written for the old format would read the records
+	// wrong, and describe the change in docs/protocol.md
+	static constexpr UINT kProtocolVersion = 1;
+
 	HWND hwnd;
 	HWND h_MySEQServer;
 	NetworkServer();

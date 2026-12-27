@@ -283,6 +283,8 @@ public:
 
 	void packNetBufferWorld(const World& world);
 
+	void packNetBufferVersion(UINT flags, UINT version);
+
 private:
 	bool race8{};
 };

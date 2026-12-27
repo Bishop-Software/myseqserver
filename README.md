@@ -89,6 +89,10 @@ Build first, then run both test programs. They do not need EverQuest.
 .\cmake-build-release\NetworkServerTests.exe
 ```
 
+## Protocol
+
+[docs/protocol.md](docs/protocol.md) describes what the client and the server send each other.
+
 ## License
 
 GPL version 3. See [LICENSE](LICENSE).

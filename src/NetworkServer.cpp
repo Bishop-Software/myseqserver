@@ -584,6 +584,14 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		return false;
 	}
 
+	// Doesn't depend on the game, so it is answered without a process too
+	if (clientRequest == IPT_version)
+	{
+		spawnParser.packNetBufferVersion(OPT_version, kProtocolVersion);
+		spawnParser.pushNetBuffer();
+		return !sendReply();
+	}
+
 	if (!mr_intf->isValid() || !hasOffsets())
 	{
 		// we dont have a valid process, or don't know where to look in it

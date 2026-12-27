@@ -312,6 +312,37 @@ void TestRecordLayout()
 	CHECK_EQ(offsetof(netBuffer_t, worldClock.month), 65);
 }
 
+// #61: this reply has to stay the same in every version, so that any client can read it
+void CheckVersionReply()
+{
+	TestClient client;
+	std::vector<netBuffer_t> records;
+	client.request(0x100);
+	CHECK(client.readReply(records));
+	CHECK_EQ(records.size(), 1);
+	if (records.size() == 1)
+	{
+		netBuffer_t expected{};
+		expected.id	   = 1;
+		expected.flags = 9;
+		CHECK_EQ(memcmp(&records[0], &expected, sizeof(expected)), 0);
+	}
+}
+
+void TestProtocolVersion()
+{
+	CheckVersionReply();
+
+	// With other flags, the reply is the same as without the version flag
+	TestClient client;
+	std::vector<netBuffer_t> records;
+	client.request(NetworkServer::IPT_version | NetworkServer::IPT_spawns);
+	CHECK(client.readReply(records));
+	CHECK_EQ(records.size(), kSpawnCount);
+	if (!records.empty())
+		CHECK_EQ(records[0].flags, NetworkServer::OPT_spawns);
+}
+
 // #55: the first request after a half-finished process switch was taken as a process ID
 void TestInterruptedProcessSwitch()
 {
@@ -401,6 +432,8 @@ void TestNoOffsets()
 		CHECK_EQ(records[0].id, 0);
 	}
 	CHECK_EQ(g_reader.memoryReads, memoryReads);
+
+	CheckVersionReply();
 }
 
 u_short FindFreePort()
@@ -490,6 +523,7 @@ int main()
 	}
 
 	TestRecordLayout();
+	TestProtocolVersion();
 	TestInterruptedProcessSwitch();
 	TestSlowClientGetsWholeReplies();
 	TestUnsentReplyIsDroppedOnNewConnection();
