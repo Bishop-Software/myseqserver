@@ -530,11 +530,14 @@ void TestScansCreateIniFile(EQGameScanner& scanner)
 	server.init(&ini);
 	CHECK(!ini.GetPatchDate().empty());
 	CHECK(!server.hasOffsets());
+	CHECK_EQ(scanner.notFoundCount(), 0);
 
 	CHECK(scanner.ScanSecondary(NULL, &ini, &server, true));
 	ini.openFile(iniPath);
 	server.init(&ini);
 	CHECK(server.hasOffsets());
+	CHECK_EQ(scanner.notFoundCount(), 0);
+	CHECK(ini.offsetsMatchBuild(scanner.computeClientHash()));
 
 	for (const char* name : kPrimaryNames)
 		CHECK(ini.readIntegerEntry("Memory Offsets", name) > kImageBase);
@@ -544,6 +547,57 @@ void TestScansCreateIniFile(EQGameScanner& scanner)
 		CHECK_EQ(ini.readIntegerEntry("SpawnInfo Offsets", std::string(name) + "Offset"),
 			CapturedValue(ini.readEscapeStrings(section, "Pattern"), ini.readStringEntry(section, "Mask", true)));
 	}
+
+	DeleteFileA(iniPath.c_str());
+	DeleteFileA(exePath.c_str());
+}
+
+// #76: after a patch, the offsets only match the game again once both scans are done
+void TestScansAfterPatch(EQGameScanner& scanner)
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	const std::string exePath = MakeTempFilePath(".exe");
+	WriteBinaryFile(exePath, BuildSyntheticPE(kImageBase, kSectionRVA, kSectionVSize, kSectionStart, kSectionSize, {}));
+	scanner.setExe((TCHAR*)exePath.c_str());
+	const std::string newHash = scanner.computeClientHash();
+	const std::string oldHash = "7efd594b1a02a596f31e5d598690b384dd3e3ddd";
+
+	static NetworkServer server;
+	server.h_MySEQServer = NULL;
+	IniReader ini;
+	ini.openOffsetsFile(RESOURCES_DIR "/offsets.ini");
+
+	// Without a hash there is nothing to compare
+	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\n");
+	ini.openFile(iniPath);
+	CHECK(ini.offsetsMatchBuild(newHash));
+
+	// An ini file from before 3.1.0
+	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\nClientHash=" + oldHash + "\n");
+	ini.openFile(iniPath);
+	server.init(&ini);
+	CHECK(ini.offsetsMatchBuild(oldHash));
+	CHECK(ini.offsetsMatchBuild("7EFD594B1A02A596F31E5D598690B384DD3E3DDD"));
+	CHECK(ini.offsetsMatchBuild(""));
+	CHECK(!ini.offsetsMatchBuild(newHash));
+
+	// Nothing is found in this file, but the scans still count. Run the first one
+	// twice, to check that it does not take over the hash of the second one.
+	for (int i = 0; i < 2; i++)
+	{
+		scanner.ScanExecutable(NULL, &ini, &server, true);
+		CHECK_EQ(scanner.notFoundCount(), 6);
+		ini.openFile(iniPath);
+		CHECK(ini.clientHash == newHash);
+		CHECK(ini.spawnInfoHash == oldHash);
+		CHECK(!ini.offsetsMatchBuild(newHash));
+	}
+
+	scanner.ScanSecondary(NULL, &ini, &server, true);
+	CHECK_EQ(scanner.notFoundCount(), 18);
+	ini.openFile(iniPath);
+	CHECK(ini.offsetsMatchBuild(newHash));
+	CHECK(!ini.offsetsMatchBuild(oldHash));
 
 	DeleteFileA(iniPath.c_str());
 	DeleteFileA(exePath.c_str());
@@ -617,6 +671,7 @@ int main()
 	TestWritePort();
 	TestPrepareConfigFile();
 	TestScansCreateIniFile(scanner);
+	TestScansAfterPatch(scanner);
 	TestDefaultOffsets();
 
 	std::cout << (g_checks - g_failures) << "/" << g_checks << " checks passed" << std::endl;

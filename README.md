@@ -50,11 +50,13 @@ Up to version 3.0.3, the settings were in `config.ini` next to the program. The 
 
 The offsets tell the server where to find data in the game's memory, and they change when EverQuest is patched. If the offsets do not match your game, the client shows wrong data or none. **Patch** in the server window shows which game build the offsets are for.
 
-Scan the new `eqgame.exe` after each patch:
+When a client connects, the server compares the running game with the one that the offsets are from. If they differ, **Patch** turns orange and the server offers to open the Offset Finder. It keeps sending data until you scan, because a small patch may not change the offsets. If you use the server only as a Windows service, there is no such warning.
+
+To scan the new `eqgame.exe`:
 
 1. Make a copy of `myseqserver.ini`.
 2. Choose **Offset Finder** in the server window.
-3. If the path to `eqgame.exe` is empty or wrong, choose **Find EQgame.exe** and select the file in your EverQuest folder.
+3. The path is filled in if EverQuest is running. If it is empty or wrong, choose **Find EQgame.exe** and select the file in your EverQuest folder.
 4. Choose **Scan Primary**, then **Scan Secondary**.
 
 Each scan saves the offsets that changed to `myseqserver.ini` and loads them right away. It does not change offsets marked `Not Found`: the patch changed the game code around them, so their patterns in `offsets.ini` need an update. Check [Releases](https://github.com/Bishop-Software/myseqserver/releases) for a version with new patterns. The scans do not cover the `[WorldInfo Offsets]` and `[GroundItem Offsets]` sections, which rarely change. The server has built-in values for entries that are not in the file. If only the game time or the ground items are wrong, add the correct values by hand.

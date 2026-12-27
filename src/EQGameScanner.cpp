@@ -110,6 +110,11 @@ bool EQGameScanner::readExecutable(std::vector<BYTE>& data) const
 	return !data.empty();
 }
 
+int EQGameScanner::notFoundCount() const
+{
+	return notFound;
+}
+
 std::string EQGameScanner::computeClientHash() const
 {
 	std::vector<BYTE> data;
@@ -510,6 +515,7 @@ bool EQGameScanner::ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, Netwo
 		return false;
 	}
 	bool reload = false;
+	notFound	= 0;
 
 	std::ostringstream outputStream;
 
@@ -527,7 +533,14 @@ bool EQGameScanner::ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, Netwo
 		{
 			ir_intf->writeStringEntry("File Info", "PatchDate", szFileDate);
 			if (!clientHash.empty())
+			{
+				// Ini files from before 3.1.0 have one hash for both scans. Keep it for the
+				// spawn offsets, which stay as they are until the secondary scan.
+				string oldHash = ir_intf->readStringEntry("File Info", "ClientHash");
+				if (!oldHash.empty() && ir_intf->readStringEntry("File Info", "SpawnInfoHash").empty())
+					ir_intf->writeStringEntry("File Info", "SpawnInfoHash", oldHash);
 				ir_intf->writeStringEntry("File Info", "ClientHash", clientHash);
+			}
 			if (!buildString.empty())
 				ir_intf->writeStringEntry("File Info", "BuildString", buildString);
 		}
@@ -555,6 +568,7 @@ bool EQGameScanner::ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, Netwo
 		if (matchAddr == NULL)
 		{
 			outputStream << " #Not Found\r\n";
+			notFound++;
 			continue;
 		}
 
@@ -598,6 +612,7 @@ bool EQGameScanner::ScanSecondary(HWND hDlg, IniReaderInterface* ir_intf, Networ
 		return false;
 	}
 	bool reload = false;
+	notFound	= 0;
 
 	std::ostringstream findResults;
 	std::ostringstream outputStream;
@@ -643,6 +658,7 @@ bool EQGameScanner::ScanSecondary(HWND hDlg, IniReaderInterface* ir_intf, Networ
 		if (matchAddr == NULL)
 		{
 			outputStream << " #Not Found\r\n";
+			notFound++;
 			continue;
 		}
 
@@ -674,6 +690,10 @@ bool EQGameScanner::ScanSecondary(HWND hDlg, IniReaderInterface* ir_intf, Networ
 			outputStream << " # Found - Write failed\r\n";
 		}
 	}
+
+	string clientHash = computeClientHash();
+	if (write_out && !clientHash.empty())
+		ir_intf->writeStringEntry("File Info", "SpawnInfoHash", clientHash);
 
 	findResults << "\r\n";
 
