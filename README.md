@@ -66,7 +66,7 @@ Each scan saves the offsets that changed to `myseqserver.ini` and loads them rig
 | Option | What it does |
 | --- | --- |
 | `-f <file>` | Uses another file instead of `myseqserver.ini`. The settings and `patterns.ini` are then read from the current folder, with the settings in `config.ini`. |
-| `-i` | Installs the server as a Windows service that starts with Windows. The service uses the settings of the user who installs it. If you installed it with version 3.0.3 or older, install it again. |
+| `-i` | Installs the server as a Windows service that starts with Windows. The service uses the settings of the user who installs it. If you installed it with version 3.1.0 or older, stop it and install it again. |
 | `-d` | Removes the service |
 
 ## Build
