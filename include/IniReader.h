@@ -41,10 +41,15 @@ public:
 
 	virtual string readEscapeStrings(const string& section, const string& entry) = 0;
 
-	// The port to listen on: [Server] Port in config.ini, else [Port] Port in
+	// The port to listen on: [Server] Port in the config file, else [Port] Port in
 	// myseqserver.ini (the only place before 3.1.0), else the default.
 	virtual UINT readPort() = 0;
 };
+
+// Returns the path of the config file in the given settings folder, which is
+// created if needed. The first time, copies the settings from oldConfig, which
+// was used up to 3.0.3. Returns oldConfig if the folder can't be created.
+string prepareConfigFile(const string& folder, const string& oldConfig);
 
 // For offsets that the Offset Finder can't find. They rarely change, so the
 // server has built-in values for them. An entry in myseqserver.ini, even 0, goes first.
@@ -85,6 +90,9 @@ public:
 	bool writeStringEntry(const string& section, const string& entry, const string& value, bool config = false) override;
 
 	UINT readPort() override;
+
+	// Saves the port in the config file, and creates the file if needed
+	bool writePort(UINT port);
 
 	string GetPatchDate();
 

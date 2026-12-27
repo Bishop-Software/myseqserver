@@ -165,6 +165,15 @@ public:
 
 	void closeListenerSocket();
 
+	UINT getPort() const;
+
+	// Used from the next openListenerSocket on
+	void setPort(UINT newPort);
+
+	// Whether openListenerSocket would be able to use this port. False for the
+	// port that this server is listening on.
+	static bool isPortAvailable(UINT portToCheck);
+
 	void openClientSocket();
 
 	void closeClientSocket();

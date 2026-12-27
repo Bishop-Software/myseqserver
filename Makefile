@@ -24,9 +24,8 @@ help:
 	@echo "   Example: VER=1.19.1 make release"
 
 
-# config.ini and myseqserver.ini are left out, so that extracting a new version
-# keeps the user's settings and offsets. The server uses defaults without the
-# first, and its Offset Finder creates the second.
+# myseqserver.ini is left out, so that extracting a new version keeps the user's
+# offsets. The server's Offset Finder creates it.
 RELFILES += MySEQ.server.exe resources/offsets.ini LICENSE
 
 .PHONY : release

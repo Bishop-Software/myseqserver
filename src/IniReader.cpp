@@ -234,6 +234,17 @@ QWORD IniReader::readIntegerEntry(const string& section, const string& entry, bo
 	return rtn;
 }
 
+string prepareConfigFile(const string& folder, const string& oldConfig)
+{
+	if (!CreateDirectory(folder.c_str(), NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+		return oldConfig;
+
+	// Not config.ini: the MySEQ client has a file with that name in this folder
+	string config = folder + "\\server-config.ini";
+	CopyFile(oldConfig.c_str(), config.c_str(), TRUE); // TRUE: never overwrite
+	return config;
+}
+
 QWORD readOffsetEntry(IniReaderInterface* ir_intf, const string& section, const string& entry, QWORD defaultValue)
 {
 	return ir_intf->readStringEntry(section, entry).empty() ? defaultValue : ir_intf->readIntegerEntry(section, entry);
@@ -254,6 +265,11 @@ UINT IniReader::readPort()
 
 	QWORD port = readIntegerEntry("Port", "Port");
 	return (port > 0 && port <= maxPort) ? (UINT)port : defaultPort;
+}
+
+bool IniReader::writePort(UINT port)
+{
+	return WritePrivateProfileString("Server", "Port", std::to_string(port).c_str(), configfilename.c_str()) != 0;
 }
 
 bool IniReader::writeStringEntry(const string& section, const string& entry, const string& value, bool config)

@@ -40,13 +40,12 @@ if (MSVC)
     target_link_options(MySEQ.server PRIVATE /MANIFEST:NO)
 endif()
 
-# MySEQ.server looks for its .ini files next to the executable / in the
-# working directory at runtime; copy them into the build output so a plain
-# "Run" in the IDE works without manual setup. The third one, myseqserver.ini,
-# is created there by the Offset Finder.
+# MySEQ.server looks for its .ini files next to the executable. Only offsets.ini
+# is needed to start, so copy it into the build output. The Offset
+# Finder creates myseqserver.ini there. The settings are in AppData.
 add_custom_command(TARGET MySEQ.server POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_SOURCE_DIR}/resources/config.ini" "${CMAKE_SOURCE_DIR}/resources/offsets.ini"
+        "${CMAKE_SOURCE_DIR}/resources/offsets.ini"
         "$<TARGET_FILE_DIR:MySEQ.server>"
 )
 

@@ -112,11 +112,13 @@ LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK ServerDialog(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK OffsetDialog(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK AboutDialog(HWND, UINT, WPARAM, LPARAM);
+INT_PTR CALLBACK PortDialog(HWND, UINT, WPARAM, LPARAM);
 BOOL WINAPI CtrlHandler(DWORD dwCtrlType);
 
 void DoDebugLoop(void*);
 
 static void ShowPatch();
+static bool ApplyIniFiles();
 
 // Services Functions
 void WINAPI ServiceMain(DWORD argc, LPTSTR* argv);
@@ -262,7 +264,8 @@ BOOL InstallService()
 
 	GetModuleFileNameA(0, ServiceAppPath, MAX_PATH);
 
-	strcat_s(ServiceAppPath, " -k");
+	// The service runs as another user, whose AppData folder is not the one with the settings
+	string serviceCommand = "\"" + string(ServiceAppPath) + "\" -k \"" + configIniFile + "\"";
 
 	schSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
 
@@ -271,7 +274,7 @@ BOOL InstallService()
 
 		return false;
 	}
-	LPCTSTR lpszBinaryPathName = ServiceAppPath;
+	LPCTSTR lpszBinaryPathName = serviceCommand.c_str();
 
 	schService = CreateService(schSCManager, lpszServiceName,
 
@@ -1099,16 +1102,14 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				iniReader.openFile(iniFile);
 				iniReader.openConfigFile(configIniFile);
 				iniReader.openOffsetsFile(offsetsIniFile);
-				netServer.init(&iniReader);
-
-				// close and reopen listener socket, in case port changed
-				netServer.closeListenerSocket();
-				running = netServer.openListenerSocket(false);
+				bool portApplied = ApplyIniFiles();
 
 				ShowPatch();
 
 				if (!running)
 					netServer.logEvent("Reload: config reloaded, but the listener failed to reopen (check the port)");
+				else if (!portApplied)
+					netServer.logEvent("Reload: offsets reloaded, but the port was not changed");
 				else if (!netServer.hasOffsets())
 					netServer.logEvent("Reload: no offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
 				else
@@ -1118,6 +1119,10 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			{
 				// list local IP Addresses
 				netServer.listIPAddresses();
+			}
+			if (LOWORD(wParam) == IDC_BUTTON_PORT)
+			{
+				DialogBox(hInst, MAKEINTRESOURCE(IDD_PORT), hDlg, PortDialog);
 			}
 			if (LOWORD(wParam) == IDC_BUTTON4)
 			{
@@ -1241,6 +1246,59 @@ INT_PTR CALLBACK AboutDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 	return (INT_PTR)FALSE;
 }
 
+// Saves the port and starts listening on it. Returns "" or what went wrong, in
+// which case the server keeps using the old port.
+static string ChangePort(UINT newPort)
+{
+	if (newPort < 1 || newPort > 65535)
+		return "Enter a number from 1 to 65535.";
+
+	bool portChanged = newPort != netServer.getPort();
+	if (portChanged && !NetworkServer::isPortAvailable(newPort))
+		return "Port " + std::to_string(newPort) + " can't be used. Another program has it, or Windows reserves it. Choose another one.";
+
+	if (!iniReader.writePort(newPort))
+		return "The port could not be saved in " + string(configIniFile);
+
+	if (portChanged)
+	{
+		netServer.setPort(newPort);
+		netServer.closeListenerSocket();
+		running = netServer.openListenerSocket(false);
+	}
+	netServer.logEvent("Port " + std::to_string(newPort) + " saved in " + configIniFile + ". Set the same port in the MySEQ client.");
+	return "";
+}
+
+// Message handler for the dialog behind the Change button next to the port
+INT_PTR CALLBACK PortDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
+{
+	switch (message)
+	{
+		case WM_INITDIALOG:
+			SendDlgItemMessage(hDlg, IDC_EDIT_PORT, EM_SETLIMITTEXT, 5, 0);
+			SetDlgItemInt(hDlg, IDC_EDIT_PORT, netServer.getPort(), FALSE);
+			return (INT_PTR)TRUE;
+		case WM_COMMAND:
+			if (LOWORD(wParam) == IDOK)
+			{
+				// Returns 0 for an empty field
+				string problem = ChangePort(GetDlgItemInt(hDlg, IDC_EDIT_PORT, NULL, FALSE));
+				SetDlgItemText(hDlg, IDC_TEXT_PORTSTATUS, problem.c_str());
+				if (problem.empty())
+					EndDialog(hDlg, IDOK);
+				return (INT_PTR)TRUE;
+			}
+			if (LOWORD(wParam) == IDCANCEL)
+			{
+				EndDialog(hDlg, IDCANCEL);
+				return (INT_PTR)TRUE;
+			}
+			break;
+	}
+	return (INT_PTR)FALSE;
+}
+
 // Checks whether <baseDir><subPath>\eqgame.exe exists (subPath must begin
 // with a path separator, e.g. "\\sony\\everquest", or be empty to check
 // baseDir itself). On success, fills outExePath with the full path to
@@ -1303,6 +1361,27 @@ private:
 	HCURSOR previousCursor;
 };
 
+// Loads the offsets and the port from the ini files that iniReader has open,
+// and reopens the listener. If the port is a new one that can't be used, keeps
+// the old one and returns false.
+static bool ApplyIniFiles()
+{
+	UINT oldPort = netServer.getPort();
+	netServer.init(&iniReader);
+	UINT newPort = netServer.getPort();
+
+	bool portUsable = newPort == oldPort || NetworkServer::isPortAvailable(newPort);
+	if (!portUsable)
+	{
+		netServer.setPort(oldPort);
+		netServer.logEvent("Port " + std::to_string(newPort) + " can't be used, still using " + std::to_string(oldPort) + ". Another program has it, or Windows reserves it.");
+	}
+
+	netServer.closeListenerSocket();
+	running = netServer.openListenerSocket(false);
+	return portUsable;
+}
+
 // Shows which game build the offsets are for in the server dialog
 static void ShowPatch()
 {
@@ -1326,12 +1405,7 @@ static void FinishOffsetScan(HWND hDlg, bool written)
 
 	if (written)
 	{
-		// reload offsets
-		netServer.init(&iniReader);
-
-		// close and reopen listener socket, in case port changed
-		netServer.closeListenerSocket();
-		running = netServer.openListenerSocket(false);
+		ApplyIniFiles();
 	}
 
 	ShowPatch();
@@ -1508,6 +1582,10 @@ void ReadArgs(int argc, char* argv[])
 		strcat_s(configIniFile, "\\config.ini");
 		strcat_s(offsetsIniFile, "\\offsets.ini");
 
+		// Set by InstallService. Services installed by 3.0.3 or older don't have it.
+		if (argc > 2)
+			strcpy_s(configIniFile, argv[2]);
+
 #ifdef _DEBUG_CONSOLE
 
 		AllocConsole();
@@ -1540,6 +1618,10 @@ void ReadArgs(int argc, char* argv[])
 		strcat_s(iniFile, "\\myseqserver.ini");
 		strcat_s(configIniFile, "\\config.ini");
 		strcat_s(offsetsIniFile, "\\offsets.ini");
+
+		TCHAR appData[MAX_PATH];
+		if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_APPDATA, NULL, 0, appData)))
+			strcpy_s(configIniFile, prepareConfigFile(string(appData) + "\\MySEQ", configIniFile).c_str());
 	}
 }
 
