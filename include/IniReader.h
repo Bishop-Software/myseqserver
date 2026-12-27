@@ -46,6 +46,10 @@ public:
 	virtual UINT readPort() = 0;
 };
 
+// For offsets that the Offset Finder can't find. They rarely change, so the
+// server has built-in values for them. An entry in myseqserver.ini, even 0, goes first.
+QWORD readOffsetEntry(IniReaderInterface* ir_intf, const string& section, const string& entry, QWORD defaultValue);
+
 class IniReader : public IniReaderInterface
 
 {

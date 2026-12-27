@@ -173,6 +173,10 @@ public:
 
 	void init(IniReaderInterface* ir_intf);
 
+	// False until both Offset Finder scans have been run, or an ini file with
+	// their results was read. The game's memory is not read until then.
+	bool hasOffsets() const;
+
 	void enterReceiveLoop(MemReaderInterface* mr_intf);
 
 	bool processReceivedData(MemReaderInterface* mr_intf);

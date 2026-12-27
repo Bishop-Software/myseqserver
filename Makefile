@@ -24,9 +24,10 @@ help:
 	@echo "   Example: VER=1.19.1 make release"
 
 
-# config.ini is left out, so that extracting a new version keeps the user's
-# settings. The server uses the defaults if it is missing.
-RELFILES += MySEQ.server.exe resources/myseqserver.ini resources/offsets.ini LICENSE
+# config.ini and myseqserver.ini are left out, so that extracting a new version
+# keeps the user's settings and offsets. The server uses defaults without the
+# first, and its Offset Finder creates the second.
+RELFILES += MySEQ.server.exe resources/offsets.ini LICENSE
 
 .PHONY : release
 release: $(RELFILES)
