@@ -95,6 +95,15 @@ HANDLE MemReader::getCurrentHandle()
 	return currentEQProcessHandle;
 }
 
+string MemReader::getCurrentExePath() const
+{
+	char path[MAX_PATH];
+	DWORD size = MAX_PATH;
+	if (!currentEQProcessHandle || !QueryFullProcessImageNameA(currentEQProcessHandle, 0, path, &size))
+		return "";
+	return path;
+}
+
 void MemReader::enableDebugPrivileges()
 
 {

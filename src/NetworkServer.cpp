@@ -246,6 +246,31 @@ bool NetworkServer::openListenerSocket(bool service)
 	return true;
 }
 
+UINT NetworkServer::getPort() const
+{
+	return port;
+}
+
+void NetworkServer::setPort(UINT newPort)
+{
+	port = newPort;
+}
+
+bool NetworkServer::isPortAvailable(UINT portToCheck)
+{
+	sockaddr_in address{};
+	address.sin_family		= AF_INET;
+	address.sin_addr.s_addr = INADDR_ANY;
+	address.sin_port		= htons(static_cast<u_short>(portToCheck));
+
+	SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+	if (s == INVALID_SOCKET)
+		return false;
+	bool available = bind(s, (const sockaddr*)&address, sizeof(address)) == 0;
+	closesocket(s);
+	return available;
+}
+
 void NetworkServer::openClientSocket()
 {
 	// Wait for incoming connections
@@ -377,7 +402,7 @@ void NetworkServer::init(IniReaderInterface* ir_intf)
 	itemParser.init(ir_intf);
 	worldParser.init(ir_intf);
 
-	port = (UINT)ir_intf->readIntegerEntry("Port", "Port");
+	port = ir_intf->readPort();
 
 	setOffset(OT_spawnlist, ir_intf->readIntegerEntry("Memory Offsets", "SpawnHeaderAddr"));
 	setOffset(OT_self, ir_intf->readIntegerEntry("Memory Offsets", "CharInfo"));
@@ -413,6 +438,16 @@ void NetworkServer::init(IniReaderInterface* ir_intf)
 
 	cout << "MySEQServer: Port value and memory offsets read in." << endl;
 	logEvent("Port value and memory offsets read in");
+}
+
+bool NetworkServer::hasOffsets() const
+{
+	bool hasPrimary = false;
+	for (const auto offset : offsets)
+		hasPrimary = hasPrimary || offset != 0;
+
+	// Without these, walking the spawn list would follow pointers that aren't there
+	return hasPrimary && spawnParser.offsets[Spawn::OT_next] && spawnParser.offsets[Spawn::OT_prev] && spawnParser.offsets[Spawn::OT_name];
 }
 
 void NetworkServer::enterReceiveLoop(MemReaderInterface* mr_intf)
@@ -549,9 +584,9 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		return false;
 	}
 
-	if (!mr_intf->isValid())
+	if (!mr_intf->isValid() || !hasOffsets())
 	{
-		// we dont have a valid process
+		// we dont have a valid process, or don't know where to look in it
 		// send a reply to keep stream connected
 
 		spawnParser.packNetBufferRaw(OPT_process, 0);
@@ -560,7 +595,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		// No process is attached on this path, so there are no spawns/items to count
 		// (that count only happens further down, once a valid process is walked).
 		if (quickInfo)
-			cout << "MySEQServer: sending keep-alive (no valid process)" << endl;
+			cout << "MySEQServer: sending keep-alive (no valid process or no offsets)" << endl;
 
 		return !sendReply();
 	}

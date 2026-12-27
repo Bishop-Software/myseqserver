@@ -3,7 +3,7 @@
  * EQGameScanner::findEQPointerOffset / findEQAbsolutePointer (which
  * findEQAbsolutePointer's PE-header handling and compareData's x/?/t
  * matching all run through), plus the IniReader::readEscapeStrings
- * decoder that turns a config.ini "Pattern=\x01\x48..." string into the
+ * decoder that turns an offsets.ini "Pattern=\x01\x48..." string into the
  * raw bytes those functions are handed.
  *
  * No real eqgame.exe is needed: each test builds a small synthetic PE32+
@@ -19,6 +19,7 @@
 
 #include "EQGameScanner.h"
 #include "IniReader.h"
+#include "NetworkServer.h"
 
 #include <fstream>
 #include <iostream>
@@ -131,7 +132,7 @@ std::vector<BYTE> BuildSyntheticPE(QWORD imageBase, QWORD sectionRVA, QWORD sect
 const QWORD kImageBase		 = 0x140000000ULL;
 const QWORD kSectionRVA		 = 0x1000;
 const QWORD kSectionVSize	 = 0x2000;
-const QWORD kSectionStart	 = 0x400; // matches this repo's own config.ini convention
+const QWORD kSectionStart	 = 0x400; // matches this repo's own offsets.ini convention
 const QWORD kSectionSize	 = 0x2000;
 const std::size_t kBlockSize = 0x2000;
 
@@ -211,7 +212,7 @@ void TestFindEQPointerOffset_ImplausibleValueIsRejected(EQGameScanner& scanner)
 
 void TestFindEQAbsolutePointer_ResolvesRipRelative(EQGameScanner& scanner)
 {
-	// Same shape as config.ini's real ZoneAddr pattern: lea reg,[rip+disp32]
+	// Same shape as offsets.ini's real ZoneAddr pattern: lea reg,[rip+disp32]
 	// immediately followed by another instruction. disp32=0x500 is chosen
 	// so the resolved address lands inside the synthetic section.
 	std::vector<std::pair<QWORD, std::vector<BYTE>>> patches = {
@@ -367,6 +368,278 @@ void TestComputeClientHash_KnownSha1(EQGameScanner& scanner)
 	DeleteFileA(path.c_str());
 }
 
+// Writes the two ini files and returns the port the server would use. An empty
+// config means that there is no config.ini.
+UINT ReadPortFrom(const std::string& config, const std::string& portSection)
+{
+	std::string iniPath	   = MakeTempFilePath(".ini");
+	std::string configPath = MakeTempFilePath(".config.ini");
+	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\n" + portSection);
+	if (!config.empty())
+		WriteTextFile(configPath, config);
+
+	IniReader ini;
+	ini.openFile(iniPath);
+	ini.openConfigFile(configPath);
+	UINT port = ini.readPort();
+
+	DeleteFileA(iniPath.c_str());
+	DeleteFileA(configPath.c_str());
+	return port;
+}
+
+void TestReadPort()
+{
+	const std::string oldPlace = "[Port]\nport=6001\n";
+
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=6002\n", oldPlace), 6002);
+
+	// Setups from before 3.1.0 have no port in config.ini, or no config.ini
+	CHECK_EQ(ReadPortFrom("[Server]\nStartMinimized=1\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("", oldPlace), 6001);
+
+	// Values that are not a port are skipped
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=70000\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=-1\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("[Server]\nPort=abc\n", oldPlace), 6001);
+	CHECK_EQ(ReadPortFrom("", "[Port]\nport=70000\n"), 5555);
+
+	CHECK_EQ(ReadPortFrom("", ""), 5555);
+}
+
+void TestWritePort()
+{
+	const std::string configPath = MakeTempFilePath(".config.ini");
+	IniReader ini;
+	ini.openConfigFile(configPath);
+
+	// Creates the file
+	CHECK(ini.writePort(6003));
+	CHECK_EQ(ini.readPort(), 6003);
+
+	// Keeps the other settings and the comments
+	WriteTextFile(configPath, "; note\n[Server]\nStartMinimized=1\n;Port=5555\n");
+	CHECK(ini.writePort(6004));
+	CHECK(ini.writePort(6005));
+	CHECK_EQ(ini.readPort(), 6005);
+	IniReader reopened;
+	reopened.openConfigFile(configPath);
+	CHECK(reopened.GetStartMinimized());
+	{
+		std::ifstream file(configPath);
+		std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		CHECK(text.find("; note") != std::string::npos);
+		CHECK(text.find(";Port=5555") != std::string::npos);
+		CHECK(text.find("6004") == std::string::npos);
+	}
+	DeleteFileA(configPath.c_str());
+
+	ini.openConfigFile("C:\\no-such-folder\\config.ini");
+	CHECK(!ini.writePort(6006));
+}
+
+void TestPrepareConfigFile()
+{
+	const std::string folder	= MakeTempFilePath(".settings");
+	const std::string oldConfig = MakeTempFilePath(".config.ini");
+	const std::string newConfig = folder + "\\server-config.ini";
+
+	// Nothing to copy: the path is there, but the file is only created on the first save
+	CHECK(prepareConfigFile(folder, oldConfig) == newConfig);
+	CHECK(GetFileAttributesA(newConfig.c_str()) == INVALID_FILE_ATTRIBUTES);
+
+	// Copies the old settings once, and does not touch the old file or the client's
+	WriteTextFile(folder + "\\config.ini", "[SpawnList]\n");
+	WriteTextFile(oldConfig, "[Server]\nPort=6007\n");
+	CHECK(prepareConfigFile(folder, oldConfig) == newConfig);
+	IniReader ini;
+	ini.openConfigFile(newConfig);
+	CHECK_EQ(ini.readPort(), 6007);
+
+	CHECK(ini.writePort(6008));
+	CHECK(prepareConfigFile(folder, oldConfig) == newConfig);
+	CHECK_EQ(ini.readPort(), 6008);
+	ini.openConfigFile(oldConfig);
+	CHECK_EQ(ini.readPort(), 6007);
+	ini.openConfigFile(folder + "\\config.ini");
+	CHECK_EQ(ini.readPort(), 5555);
+
+	CHECK(prepareConfigFile("C:\\no-such-folder\\MySEQ", oldConfig) == oldConfig);
+
+	DeleteFileA((folder + "\\config.ini").c_str());
+	DeleteFileA(newConfig.c_str());
+	DeleteFileA(oldConfig.c_str());
+	RemoveDirectoryA(folder.c_str());
+}
+
+const char* const kPrimaryNames[] = {"ZoneAddr", "SpawnHeaderAddr", "CharInfo", "TargetAddr", "ItemsAddr", "WorldAddr"};
+const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type", "SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
+
+// The little-endian value of the bytes that the mask marks with 't'
+QWORD CapturedValue(const std::string& pattern, const std::string& mask)
+{
+	QWORD value = 0;
+	int shift	= 0;
+	for (size_t i = 0; i < mask.size() && i < pattern.size(); i++)
+	{
+		if (mask[i] == 't')
+		{
+			value |= (QWORD)(BYTE)pattern[i] << shift;
+			shift += 8;
+		}
+	}
+	return value;
+}
+
+// #74: both scans create a complete myseqserver.ini from nothing. The game file
+// here holds the example bytes of every pattern in the real offsets.ini.
+void TestScansCreateIniFile(EQGameScanner& scanner)
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	const std::string exePath = MakeTempFilePath(".exe");
+
+	IniReader ini;
+	ini.openFile(iniPath);
+	ini.openOffsetsFile(RESOURCES_DIR "/offsets.ini");
+	CHECK(ini.GetPatchDate().empty());
+
+	static NetworkServer server;
+	server.h_MySEQServer = NULL;
+	server.init(&ini);
+	CHECK(!server.hasOffsets());
+
+	std::vector<std::pair<QWORD, std::vector<BYTE>>> patches;
+	auto addPattern = [&](const std::string& section)
+	{
+		std::string pattern = ini.readEscapeStrings(section, "Pattern");
+		CHECK(!pattern.empty());
+		patches.push_back({kSectionStart + 0x40 + patches.size() * 0x80, BytesOf(pattern.data(), pattern.size())});
+	};
+	for (const char* name : kPrimaryNames)
+		addPattern(name);
+	for (const char* name : kSpawnNames)
+		addPattern("SpawnInfo" + std::string(name) + "Offset");
+
+	// The section is large in memory, so that the primary offsets point into it
+	WriteBinaryFile(exePath, BuildSyntheticPE(kImageBase, kSectionRVA, 0x4000000, kSectionStart, kSectionSize, patches));
+	scanner.setExe((TCHAR*)exePath.c_str());
+
+	// One scan is not enough
+	CHECK(scanner.ScanExecutable(NULL, &ini, &server, true));
+	ini.openFile(iniPath);
+	server.init(&ini);
+	CHECK(!ini.GetPatchDate().empty());
+	CHECK(!server.hasOffsets());
+	CHECK_EQ(scanner.notFoundCount(), 0);
+
+	CHECK(scanner.ScanSecondary(NULL, &ini, &server, true));
+	ini.openFile(iniPath);
+	server.init(&ini);
+	CHECK(server.hasOffsets());
+	CHECK_EQ(scanner.notFoundCount(), 0);
+	CHECK(ini.offsetsMatchBuild(scanner.computeClientHash()));
+
+	for (const char* name : kPrimaryNames)
+		CHECK(ini.readIntegerEntry("Memory Offsets", name) > kImageBase);
+	for (const char* name : kSpawnNames)
+	{
+		std::string section = "SpawnInfo" + std::string(name) + "Offset";
+		CHECK_EQ(ini.readIntegerEntry("SpawnInfo Offsets", std::string(name) + "Offset"),
+			CapturedValue(ini.readEscapeStrings(section, "Pattern"), ini.readStringEntry(section, "Mask", true)));
+	}
+
+	DeleteFileA(iniPath.c_str());
+	DeleteFileA(exePath.c_str());
+}
+
+// #76: after a patch, the offsets only match the game again once both scans are done
+void TestScansAfterPatch(EQGameScanner& scanner)
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	const std::string exePath = MakeTempFilePath(".exe");
+	WriteBinaryFile(exePath, BuildSyntheticPE(kImageBase, kSectionRVA, kSectionVSize, kSectionStart, kSectionSize, {}));
+	scanner.setExe((TCHAR*)exePath.c_str());
+	const std::string newHash = scanner.computeClientHash();
+	const std::string oldHash = "7efd594b1a02a596f31e5d598690b384dd3e3ddd";
+
+	static NetworkServer server;
+	server.h_MySEQServer = NULL;
+	IniReader ini;
+	ini.openOffsetsFile(RESOURCES_DIR "/offsets.ini");
+
+	// Without a hash there is nothing to compare
+	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\n");
+	ini.openFile(iniPath);
+	CHECK(ini.offsetsMatchBuild(newHash));
+
+	// An ini file from before 3.1.0
+	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\nClientHash=" + oldHash + "\n");
+	ini.openFile(iniPath);
+	server.init(&ini);
+	CHECK(ini.offsetsMatchBuild(oldHash));
+	CHECK(ini.offsetsMatchBuild("7EFD594B1A02A596F31E5D598690B384DD3E3DDD"));
+	CHECK(ini.offsetsMatchBuild(""));
+	CHECK(!ini.offsetsMatchBuild(newHash));
+
+	// Nothing is found in this file, but the scans still count. Run the first one
+	// twice, to check that it does not take over the hash of the second one.
+	for (int i = 0; i < 2; i++)
+	{
+		scanner.ScanExecutable(NULL, &ini, &server, true);
+		CHECK_EQ(scanner.notFoundCount(), 6);
+		ini.openFile(iniPath);
+		CHECK(ini.clientHash == newHash);
+		CHECK(ini.spawnInfoHash == oldHash);
+		CHECK(!ini.offsetsMatchBuild(newHash));
+	}
+
+	scanner.ScanSecondary(NULL, &ini, &server, true);
+	CHECK_EQ(scanner.notFoundCount(), 18);
+	ini.openFile(iniPath);
+	CHECK(ini.offsetsMatchBuild(newHash));
+	CHECK(!ini.offsetsMatchBuild(oldHash));
+
+	DeleteFileA(iniPath.c_str());
+	DeleteFileA(exePath.c_str());
+}
+
+// The scans don't cover the world and ground item offsets, so these have defaults
+void TestDefaultOffsets()
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	IniReader noIni;
+	noIni.openFile(iniPath);
+
+	World world;
+	world.init(&noIni);
+	CHECK_EQ(world.offsets[World::OT_hour], 8);
+	CHECK_EQ(world.offsets[World::OT_minute], 9);
+	CHECK_EQ(world.offsets[World::OT_day], 10);
+	CHECK_EQ(world.offsets[World::OT_month], 11);
+	CHECK_EQ(world.offsets[World::OT_year], 12);
+
+	Item item;
+	item.init(&noIni);
+	CHECK_EQ(item.offsets[Item::OT_prev], 0);
+	CHECK_EQ(item.offsets[Item::OT_next], 0x8);
+	CHECK_EQ(item.offsets[Item::OT_id], 0x10);
+	CHECK_EQ(item.offsets[Item::OT_dropid], 0x18);
+	CHECK_EQ(item.offsets[Item::OT_name], 0x38);
+	CHECK_EQ(item.offsets[Item::OT_x], 0x8c);
+	CHECK_EQ(item.offsets[Item::OT_y], 0x90);
+	CHECK_EQ(item.offsets[Item::OT_z], 0x94);
+
+	// Values in the file go first, also if they are 0
+	WriteTextFile(iniPath, "[WorldInfo Offsets]\nWorldHourOffset=0x20\n[GroundItem Offsets]\nNextOffset=0\n");
+	world.init(&noIni);
+	item.init(&noIni);
+	CHECK_EQ(world.offsets[World::OT_hour], 0x20);
+	CHECK_EQ(world.offsets[World::OT_minute], 9);
+	CHECK_EQ(item.offsets[Item::OT_next], 0);
+
+	DeleteFileA(iniPath.c_str());
+}
+
 void TestComputeClientHash_MissingFileReturnsEmpty(EQGameScanner& scanner)
 {
 	scanner.setExe((TCHAR*)MakeTempFilePath(".missing").c_str());
@@ -394,6 +667,12 @@ int main()
 	TestFindBuildString_NoBannerReturnsEmpty(scanner);
 	TestComputeClientHash_KnownSha1(scanner);
 	TestComputeClientHash_MissingFileReturnsEmpty(scanner);
+	TestReadPort();
+	TestWritePort();
+	TestPrepareConfigFile();
+	TestScansCreateIniFile(scanner);
+	TestScansAfterPatch(scanner);
+	TestDefaultOffsets();
 
 	std::cout << (g_checks - g_failures) << "/" << g_checks << " checks passed" << std::endl;
 	return g_failures == 0 ? 0 : 1;

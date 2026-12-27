@@ -40,15 +40,15 @@ void World::init(IniReaderInterface* ir_intf)
 		race8 = false;
 	else
 		race8 = true;
-	setOffset(OT_hour, (UINT)ir_intf->readIntegerEntry("WorldInfo Offsets", "WorldHourOffset"), "Hour");
+	setOffset(OT_hour, (UINT)readOffsetEntry(ir_intf, "WorldInfo Offsets", "WorldHourOffset", 8), "Hour");
 
-	setOffset(OT_minute, (UINT)ir_intf->readIntegerEntry("WorldInfo Offsets", "WorldMinuteOffset"), "Minute");
+	setOffset(OT_minute, (UINT)readOffsetEntry(ir_intf, "WorldInfo Offsets", "WorldMinuteOffset", 9), "Minute");
 
-	setOffset(OT_day, (UINT)ir_intf->readIntegerEntry("WorldInfo Offsets", "WorldDayOffset"), "Day");
+	setOffset(OT_day, (UINT)readOffsetEntry(ir_intf, "WorldInfo Offsets", "WorldDayOffset", 10), "Day");
 
-	setOffset(OT_month, (UINT)ir_intf->readIntegerEntry("WorldInfo Offsets", "WorldMonthOffset"), "Month");
+	setOffset(OT_month, (UINT)readOffsetEntry(ir_intf, "WorldInfo Offsets", "WorldMonthOffset", 11), "Month");
 
-	setOffset(OT_year, (UINT)ir_intf->readIntegerEntry("WorldInfo Offsets", "WorldYearOffset"), "Year");
+	setOffset(OT_year, (UINT)readOffsetEntry(ir_intf, "WorldInfo Offsets", "WorldYearOffset", 12), "Year");
 
 	// Determine how many bytes we should read at item in memory
 

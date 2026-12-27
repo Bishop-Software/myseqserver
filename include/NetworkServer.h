@@ -165,6 +165,15 @@ public:
 
 	void closeListenerSocket();
 
+	UINT getPort() const;
+
+	// Used from the next openListenerSocket on
+	void setPort(UINT newPort);
+
+	// Whether openListenerSocket would be able to use this port. False for the
+	// port that this server is listening on.
+	static bool isPortAvailable(UINT portToCheck);
+
 	void openClientSocket();
 
 	void closeClientSocket();
@@ -172,6 +181,10 @@ public:
 	void setOffset(offset_types ot, QWORD value);
 
 	void init(IniReaderInterface* ir_intf);
+
+	// False until both Offset Finder scans have been run, or an ini file with
+	// their results was read. The game's memory is not read until then.
+	bool hasOffsets() const;
 
 	void enterReceiveLoop(MemReaderInterface* mr_intf);
 

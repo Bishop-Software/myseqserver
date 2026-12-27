@@ -65,6 +65,8 @@ const UINT kLevelOffset = 0x80;
 class FakeMemReader : public MemReaderInterface
 {
 public:
+	int memoryReads = 0;
+
 	bool isValid() override
 	{
 		return true;
@@ -83,6 +85,7 @@ public:
 	}
 	QWORD extractRAWPointer(QWORD offset) override
 	{
+		memoryReads++;
 		return offset == kSpawnListAddr ? 1 : 0;
 	}
 	string extractString(QWORD) override
@@ -91,10 +94,12 @@ public:
 	}
 	string extractString2(QWORD) override
 	{
+		memoryReads++;
 		return "qeynos";
 	}
 	bool extractToBuffer(QWORD offset, char* buffer, UINT size) override
 	{
+		memoryReads++;
 		memset(buffer, 0, size);
 		QWORD next = offset < (QWORD)kSpawnCount ? offset + 1 : 0;
 		float x	   = (float)offset;
@@ -376,6 +381,28 @@ void TestUnsentReplyIsDroppedOnNewConnection()
 	CheckZoneReply(client);
 }
 
+// #74: without offsets, the server answers but does not read the game's memory
+void TestNoOffsets()
+{
+	IniReader noIni;
+	noIni.openFile("C:\\no-such-folder\\myseqserver.ini");
+	g_server->init(&noIni);
+	CHECK(!g_server->hasOffsets());
+
+	int memoryReads = g_reader.memoryReads;
+	TestClient client;
+	std::vector<netBuffer_t> records;
+	client.request(NetworkServer::IPT_zone | NetworkServer::IPT_self | NetworkServer::IPT_spawns | NetworkServer::IPT_ground | NetworkServer::IPT_world);
+	CHECK(client.readReply(records));
+	CHECK_EQ(records.size(), 1);
+	if (records.size() == 1)
+	{
+		CHECK_EQ(records[0].flags, NetworkServer::OPT_process);
+		CHECK_EQ(records[0].id, 0);
+	}
+	CHECK_EQ(g_reader.memoryReads, memoryReads);
+}
+
 u_short FindFreePort()
 {
 	sockaddr_in address{};
@@ -386,6 +413,25 @@ u_short FindFreePort()
 	bool ok					= bind(s, (const sockaddr*)&address, sizeof(address)) == 0 && getsockname(s, (sockaddr*)&address, &size) == 0;
 	closesocket(s);
 	return ok ? ntohs(address.sin_port) : (u_short)0;
+}
+
+// #72: the port can be changed while the server runs
+void TestChangePort()
+{
+	u_short oldPort = g_port;
+	CHECK_EQ(g_server->getPort(), oldPort);
+	CHECK(!NetworkServer::isPortAvailable(oldPort));
+
+	g_port = FindFreePort();
+	CHECK(NetworkServer::isPortAvailable(g_port));
+	g_server->setPort(g_port);
+	g_server->closeListenerSocket();
+	CHECK(g_server->openListenerSocket());
+
+	CHECK(NetworkServer::isPortAvailable(oldPort));
+	CHECK(!NetworkServer::isPortAvailable(g_port));
+	TestClient client;
+	CheckZoneReply(client);
 }
 
 bool StartServer()
@@ -447,6 +493,8 @@ int main()
 	TestInterruptedProcessSwitch();
 	TestSlowClientGetsWholeReplies();
 	TestUnsentReplyIsDroppedOnNewConnection();
+	TestChangePort();
+	TestNoOffsets(); // last, because it clears the offsets
 
 	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);
 	return g_failures == 0 ? 0 : 1;

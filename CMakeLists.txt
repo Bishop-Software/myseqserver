@@ -40,12 +40,12 @@ if (MSVC)
     target_link_options(MySEQ.server PRIVATE /MANIFEST:NO)
 endif()
 
-# MySEQ.server looks for its .ini files next to the executable / in the
-# working directory at runtime; copy them into the build output so a plain
-# "Run" in the IDE works without manual setup.
+# MySEQ.server looks for its .ini files next to the executable. Only offsets.ini
+# is needed to start, so copy it into the build output. The Offset
+# Finder creates myseqserver.ini there. The settings are in AppData.
 add_custom_command(TARGET MySEQ.server POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_SOURCE_DIR}/resources/myseqserver.ini" "${CMAKE_SOURCE_DIR}/resources/config.ini" "${CMAKE_SOURCE_DIR}/resources/offsets.ini"
+        "${CMAKE_SOURCE_DIR}/resources/offsets.ini"
         "$<TARGET_FILE_DIR:MySEQ.server>"
 )
 
@@ -57,13 +57,18 @@ add_custom_command(TARGET MySEQ.server POST_BUILD
 add_executable(OffsetScanningTests
     tests/OffsetScanningTests.cpp
     src/EQGameScanner.cpp
+    src/NetworkServer.cpp
+    src/MemReader.cpp
+    src/Spawn.cpp
+    src/Item.cpp
+    src/World.cpp
     src/IniReader.cpp
     src/stdafx.cpp
 )
-target_compile_definitions(OffsetScanningTests PRIVATE WIN32 _WINDOWS)
+target_compile_definitions(OffsetScanningTests PRIVATE WIN32 _WINDOWS RESOURCES_DIR="${CMAKE_SOURCE_DIR}/resources")
 target_compile_options(OffsetScanningTests PRIVATE /EHsc /W4 /WX /analyze)
 target_include_directories(OffsetScanningTests PRIVATE include)
-target_link_libraries(OffsetScanningTests PRIVATE bcrypt)
+target_link_libraries(OffsetScanningTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
 target_precompile_headers(OffsetScanningTests PRIVATE include/stdafx.h)
 
 # --- NetworkServerTests: offline tests for the connection code ---------------

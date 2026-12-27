@@ -52,6 +52,7 @@ using namespace std;
 #define ID_TRAY_SEPARATOR_MENU_ITEM 3003
 #define ID_TRAY_APP_ICON 6000
 #define WM_TRAYICON (WM_USER + 1)
+#define WM_OFFER_SCAN (WM_APP + 1)
 
 // Status heartbeat: periodically checks whether a "Connected" client has
 // gone quiet (no FD_READ in a while) despite the socket still being open,
@@ -105,6 +106,11 @@ TCHAR szWindowClass[MAX_LOADSTRING]; // the main window class name
 
 int nClients = 0;
 
+// Result of the last CheckGameBuild
+DWORD checkedPID	  = 0;
+bool gameBuildDiffers = false;
+string offeredHash; // the game build that a scan was last offered for
+
 // Forward declarations of functions included in this code module:
 ATOM MyRegisterClass(HINSTANCE hInstance);
 BOOL InitInstance(HINSTANCE, int);
@@ -112,9 +118,15 @@ LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK ServerDialog(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK OffsetDialog(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK AboutDialog(HWND, UINT, WPARAM, LPARAM);
+INT_PTR CALLBACK PortDialog(HWND, UINT, WPARAM, LPARAM);
 BOOL WINAPI CtrlHandler(DWORD dwCtrlType);
 
 void DoDebugLoop(void*);
+
+static void ShowPatch();
+static bool ApplyIniFiles();
+static void CheckGameBuild();
+static void RecheckGameBuild();
 
 // Services Functions
 void WINAPI ServiceMain(DWORD argc, LPTSTR* argv);
@@ -191,7 +203,7 @@ void WINAPI ServiceMain(DWORD, LPTSTR*)
 
 		netServer.init(&iniReader);
 
-		if (memReader.openFirstProcess("eqgame"))
+		if (netServer.hasOffsets() && memReader.openFirstProcess("eqgame"))
 		{
 			netServer.enterReceiveLoop(&memReader);
 		}
@@ -260,7 +272,8 @@ BOOL InstallService()
 
 	GetModuleFileNameA(0, ServiceAppPath, MAX_PATH);
 
-	strcat_s(ServiceAppPath, " -k");
+	// The service runs as another user, whose AppData folder is not the one with the settings
+	string serviceCommand = "\"" + string(ServiceAppPath) + "\" -k \"" + configIniFile + "\"";
 
 	schSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
 
@@ -269,7 +282,7 @@ BOOL InstallService()
 
 		return false;
 	}
-	LPCTSTR lpszBinaryPathName = ServiceAppPath;
+	LPCTSTR lpszBinaryPathName = serviceCommand.c_str();
 
 	schService = CreateService(schSCManager, lpszServiceName,
 
@@ -459,7 +472,7 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 	else if (!services)
 	{
 		cout << "========================" << endl
-			 << "  MySEQServer v3.0.3.0  " << endl
+			 << "  MySEQServer v3.1.0.0  " << endl
 			 << "========================" << endl
 			 << endl
 			 << "This software is covered under the GNU Public License (GPL)" << endl
@@ -489,13 +502,22 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 		server_status = 1;
 		if (h_MySEQServer)
 		{
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, iniReader.GetPatchDisplay().c_str());
+			ShowPatch();
 			SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Listening");
 			SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, "");
 			SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, "");
 		}
 
-		if (iniReader.GetStartMinimized())
+		if (!netServer.hasOffsets())
+		{
+			cout << "MySEQServer: No offsets in " << iniFile << endl;
+			netServer.logEvent("No offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+			Restore();
+			// Opens the Offset Finder once the message loop runs
+			if (h_MySEQServer)
+				PostMessage(h_MySEQServer, WM_COMMAND, MAKEWPARAM(IDC_BUTTON4, BN_CLICKED), 0);
+		}
+		else if (iniReader.GetStartMinimized())
 		{
 			Minimize();
 		}
@@ -775,7 +797,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					break;
 
 				case FD_READ: // Incoming data to receive
-					if (memReader.isValid())
+					if (memReader.isValid() && netServer.hasOffsets())
 					{
 						// we have a good eqgame.exe process
 						check_delay	 = 0;
@@ -787,10 +809,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					else
 					{
 						if (server_status != 1 && h_MySEQServer)
-							SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Connected (no EQ)");
+							SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, netServer.hasOffsets() ? "Connected (no EQ)" : "No offsets");
 						server_status = 1;
 						check_delay	  = (check_delay + 1) % 10;
-						if (check_delay == 2)
+						if (check_delay == 2 && !memReader.isValid())
 						{
 							if (!memReader.openFirstProcess("eqgame", false))
 							{
@@ -804,6 +826,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					}
 					if (netServer.processReceivedData(&memReader) == true)
 						netServer.closeClientSocket();
+					// The client may have switched to another game process
+					CheckGameBuild();
 					break;
 
 				case FD_WRITE: // Room to send the rest of a reply
@@ -825,15 +849,17 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					netServer.closeClientSocket();
 					netServer.openClientSocket();
 					lastDataTick = GetTickCount64();
-					if (memReader.getCurrentPID() == 0)
+					if (memReader.getCurrentPID() == 0 || !netServer.hasOffsets())
 						server_status = 1;
 					else
 						server_status = 2;
 					if (h_MySEQServer)
 					{
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, server_status == 2 ? "Connected" : "Connected (no EQ)");
+						SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, server_status == 2 ? "Connected" : netServer.hasOffsets() ? "Connected (no EQ)"
+																																 : "No offsets");
 						check_delay = 0;
 					}
+					CheckGameBuild();
 				}
 				break;
 
@@ -978,6 +1004,9 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 
 			switch (GetDlgCtrlID((HWND)lParam))
 			{
+				case IDC_TEXT_PATCH:
+					SetTextColor(hdcStatic, gameBuildDiffers ? RGB(200, 90, 0) : GetSysColor(COLOR_MENUTEXT));
+					break;
 				case IDC_TEXT_STATUS:
 					if (server_status == 0) // Starting Up - Red
 						SetTextColor(hdcStatic, RGB(255, 0, 0));
@@ -1084,35 +1113,30 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			if (LOWORD(wParam) == IDC_BUTTON2)
 			{
 				// reload offsets
-				try
-				{
-					iniReader.openFile(iniFile);
-					iniReader.openConfigFile(configIniFile);
-					iniReader.openOffsetsFile(offsetsIniFile);
-					netServer.init(&iniReader);
+				iniReader.openFile(iniFile);
+				iniReader.openConfigFile(configIniFile);
+				iniReader.openOffsetsFile(offsetsIniFile);
+				bool portApplied = ApplyIniFiles();
 
-					// close and reopen listener socket, in case port changed
-					netServer.closeListenerSocket();
-					running = netServer.openListenerSocket(false);
+				RecheckGameBuild();
 
-					// update patch date in GUI
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, iniReader.GetPatchDisplay().c_str());
-
-					if (running)
-						netServer.logEvent("Reload: offsets and config reloaded successfully");
-					else
-						netServer.logEvent("Reload: config reloaded, but the listener failed to reopen (check the port)");
-				}
-				catch (Exception& ex)
-				{
-					netServer.logEvent("Reload failed: " + string(ex));
-					running = false;
-				}
+				if (!running)
+					netServer.logEvent("Reload: config reloaded, but the listener failed to reopen (check the port)");
+				else if (!portApplied)
+					netServer.logEvent("Reload: offsets reloaded, but the port was not changed");
+				else if (!netServer.hasOffsets())
+					netServer.logEvent("Reload: no offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+				else
+					netServer.logEvent("Reload: offsets and config reloaded successfully");
 			}
 			if (LOWORD(wParam) == IDC_BUTTON3)
 			{
 				// list local IP Addresses
 				netServer.listIPAddresses();
+			}
+			if (LOWORD(wParam) == IDC_BUTTON_PORT)
+			{
+				DialogBox(hInst, MAKEINTRESOURCE(IDD_PORT), hDlg, PortDialog);
 			}
 			if (LOWORD(wParam) == IDC_BUTTON4)
 			{
@@ -1144,6 +1168,16 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			// Belt-and-suspenders for any WM_CLOSE that arrives without going
 			// through WM_SYSCOMMAND/SC_CLOSE above.
 			Minimize();
+			return (INT_PTR)TRUE;
+
+		case WM_OFFER_SCAN:
+			// Not while another dialog is open, which may be the Offset Finder
+			if (gameBuildDiffers && IsWindowEnabled(hDlg))
+			{
+				Restore();
+				if (MessageBox(hDlg, "The offsets are for another build of EverQuest than the one that is running. The client may show wrong data or none.\n\nOpen the Offset Finder to scan the game for new offsets?", "MySEQ Server", MB_YESNO | MB_ICONWARNING) == IDYES)
+					DialogBox(hInst, MAKEINTRESOURCE(IDD_EQOFFSETSFINDER), hDlg, OffsetDialog);
+			}
 			return (INT_PTR)TRUE;
 
 		case WM_TRAYICON:
@@ -1236,6 +1270,59 @@ INT_PTR CALLBACK AboutDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 	return (INT_PTR)FALSE;
 }
 
+// Saves the port and starts listening on it. Returns "" or what went wrong, in
+// which case the server keeps using the old port.
+static string ChangePort(UINT newPort)
+{
+	if (newPort < 1 || newPort > 65535)
+		return "Enter a number from 1 to 65535.";
+
+	bool portChanged = newPort != netServer.getPort();
+	if (portChanged && !NetworkServer::isPortAvailable(newPort))
+		return "Port " + std::to_string(newPort) + " can't be used. Another program has it, or Windows reserves it. Choose another one.";
+
+	if (!iniReader.writePort(newPort))
+		return "The port could not be saved in " + string(configIniFile);
+
+	if (portChanged)
+	{
+		netServer.setPort(newPort);
+		netServer.closeListenerSocket();
+		running = netServer.openListenerSocket(false);
+	}
+	netServer.logEvent("Port " + std::to_string(newPort) + " saved in " + configIniFile + ". Set the same port in the MySEQ client.");
+	return "";
+}
+
+// Message handler for the dialog behind the Change button next to the port
+INT_PTR CALLBACK PortDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
+{
+	switch (message)
+	{
+		case WM_INITDIALOG:
+			SendDlgItemMessage(hDlg, IDC_EDIT_PORT, EM_SETLIMITTEXT, 5, 0);
+			SetDlgItemInt(hDlg, IDC_EDIT_PORT, netServer.getPort(), FALSE);
+			return (INT_PTR)TRUE;
+		case WM_COMMAND:
+			if (LOWORD(wParam) == IDOK)
+			{
+				// Returns 0 for an empty field
+				string problem = ChangePort(GetDlgItemInt(hDlg, IDC_EDIT_PORT, NULL, FALSE));
+				SetDlgItemText(hDlg, IDC_TEXT_PORTSTATUS, problem.c_str());
+				if (problem.empty())
+					EndDialog(hDlg, IDOK);
+				return (INT_PTR)TRUE;
+			}
+			if (LOWORD(wParam) == IDCANCEL)
+			{
+				EndDialog(hDlg, IDCANCEL);
+				return (INT_PTR)TRUE;
+			}
+			break;
+	}
+	return (INT_PTR)FALSE;
+}
+
 // Checks whether <baseDir><subPath>\eqgame.exe exists (subPath must begin
 // with a path separator, e.g. "\\sony\\everquest", or be empty to check
 // baseDir itself). On success, fills outExePath with the full path to
@@ -1298,6 +1385,77 @@ private:
 	HCURSOR previousCursor;
 };
 
+// Loads the offsets and the port from the ini files that iniReader has open,
+// and reopens the listener. If the port is a new one that can't be used, keeps
+// the old one and returns false.
+static bool ApplyIniFiles()
+{
+	UINT oldPort = netServer.getPort();
+	netServer.init(&iniReader);
+	UINT newPort = netServer.getPort();
+
+	bool portUsable = newPort == oldPort || NetworkServer::isPortAvailable(newPort);
+	if (!portUsable)
+	{
+		netServer.setPort(oldPort);
+		netServer.logEvent("Port " + std::to_string(newPort) + " can't be used, still using " + std::to_string(oldPort) + ". Another program has it, or Windows reserves it.");
+	}
+
+	netServer.closeListenerSocket();
+	running = netServer.openListenerSocket(false);
+	return portUsable;
+}
+
+// Shows which game build the offsets are for in the server dialog
+static void ShowPatch()
+{
+	string text = netServer.hasOffsets() ? iniReader.GetPatchDisplay() : "None - run the Offset Finder";
+	if (gameBuildDiffers && netServer.hasOffsets())
+		text += " - not the running build";
+	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, text.c_str());
+}
+
+// Compares the attached game with the one that the offsets were scanned from,
+// once for each process. If they differ, says so and offers a scan. Keeps
+// serving data, because a small patch may not have moved the offsets.
+static void CheckGameBuild()
+{
+	DWORD pid = memReader.getCurrentPID();
+	if (pid == 0 || pid == checkedPID || !netServer.hasOffsets())
+		return;
+	checkedPID = pid;
+
+	string path = memReader.getCurrentExePath();
+	EQGameScanner game;
+	game.setExe(path.c_str());
+	string hash = game.computeClientHash();
+
+	gameBuildDiffers = !iniReader.offsetsMatchBuild(hash);
+	ShowPatch();
+	if (!gameBuildDiffers)
+		return;
+
+	cout << "MySEQServer: The offsets are for another build than " << path << endl;
+	netServer.logEvent("The offsets are for another build than " + path + ". Run both Offset Finder scans.");
+	strcpy_s(eqFileName, path.c_str());
+
+	// Ask once for each build, and only after the current message is handled
+	if (h_MySEQServer && hash != offeredHash)
+	{
+		offeredHash = hash;
+		PostMessage(h_MySEQServer, WM_OFFER_SCAN, 0, 0);
+	}
+}
+
+// For when the offsets have changed. Also updates the patch in the window.
+static void RecheckGameBuild()
+{
+	checkedPID		 = 0;
+	gameBuildDiffers = false;
+	ShowPatch();
+	CheckGameBuild();
+}
+
 // Both Offset Finder scans write any changed offsets straight to the ini
 // (EQGameScanner::ScanExecutable/ScanSecondary with write_out); when one
 // did, reload so the running server picks the new values up, then report
@@ -1310,23 +1468,26 @@ static void FinishOffsetScan(HWND hDlg, bool written)
 		return;
 	}
 
-	if (!written)
+	// The primary scan writes the patch date even if no offset changed
+	iniReader.openFile(iniFile);
+
+	if (written)
 	{
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets changed - nothing written. See the log above for details.");
-		return;
+		ApplyIniFiles();
 	}
 
-	// reload offsets
-	iniReader.openFile(iniFile);
-	netServer.init(&iniReader);
+	RecheckGameBuild();
 
-	// close and reopen listener socket, in case port changed
-	netServer.closeListenerSocket();
-	running = netServer.openListenerSocket(false);
-
-	// update patch date in GUI
-	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, iniReader.GetPatchDisplay().c_str());
-	SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Changed offsets written to the ini file and reloaded.");
+	if (!netServer.hasOffsets())
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Offsets are still missing. Run both scans, and check the log above for \"Not Found\".");
+	else if (scanner.notFoundCount() > 0)
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets were not found and may be out of date. See the log above for details.");
+	else if (!iniReader.offsetsMatchBuild(iniReader.clientHash))
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Saved. Now run the other scan too, because its offsets are for another game build.");
+	else if (written)
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Changed offsets written to the ini file and reloaded.");
+	else
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets changed - nothing written. See the log above for details.");
 }
 
 INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
@@ -1338,6 +1499,13 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 			// attempt to set initial eqgame.exe values
 			if (eqFileName[0] == _T('\0'))
 			{
+				// use the game that is running, if there is one
+				MemReader game;
+				if (game.openFirstProcess("eqgame"))
+					strcpy_s(eqFileName, game.getCurrentExePath().c_str());
+			}
+			if (eqFileName[0] == _T('\0'))
+			{
 				TCHAR basePath[_MAX_PATH];
 				if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_PROGRAM_FILES, NULL, 0, basePath)))
 				{
@@ -1347,6 +1515,9 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 
 			if (eqFileName[0] != _T('\0'))
 				SetDlgItemText(hDlg, IDC_EQFILENAME, eqFileName);
+
+			if (!netServer.hasOffsets())
+				SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets yet. Find EQgame.exe, then choose Scan Primary and Scan Secondary.");
 
 			return TRUE;
 		}
@@ -1490,6 +1661,10 @@ void ReadArgs(int argc, char* argv[])
 		strcat_s(configIniFile, "\\config.ini");
 		strcat_s(offsetsIniFile, "\\offsets.ini");
 
+		// Set by InstallService. Services installed by 3.0.3 or older don't have it.
+		if (argc > 2)
+			strcpy_s(configIniFile, argv[2]);
+
 #ifdef _DEBUG_CONSOLE
 
 		AllocConsole();
@@ -1522,6 +1697,10 @@ void ReadArgs(int argc, char* argv[])
 		strcat_s(iniFile, "\\myseqserver.ini");
 		strcat_s(configIniFile, "\\config.ini");
 		strcat_s(offsetsIniFile, "\\offsets.ini");
+
+		TCHAR appData[MAX_PATH];
+		if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_APPDATA, NULL, 0, appData)))
+			strcpy_s(configIniFile, prepareConfigFile(string(appData) + "\\MySEQ", configIniFile).c_str());
 	}
 }
 
