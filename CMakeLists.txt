@@ -28,6 +28,7 @@ add_executable(MySEQ.server WIN32
     src/stdafx.cpp
     MySEQ.server.rc
 )
+set_target_properties(MySEQ.server PROPERTIES OUTPUT_NAME server)
 target_compile_definitions(MySEQ.server PRIVATE WIN32 _WINDOWS)
 target_compile_options(MySEQ.server PRIVATE /EHsc /W4 /WX /analyze)
 target_link_libraries(MySEQ.server PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
