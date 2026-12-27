@@ -118,6 +118,9 @@ public:
 
 	HANDLE getCurrentHandle() override;
 
+	// Full path of the attached process's exe, or "" if there is none
+	string getCurrentExePath() const;
+
 	float extractFloat(QWORD offset) override;
 
 	BYTE extractBYTE(QWORD offset) override;

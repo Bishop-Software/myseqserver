@@ -55,6 +55,9 @@ public:
 	bool ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out = false);
 	bool ScanSecondary(HWND hDlg, IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out = false);
 
+	// How many offsets the last scan did not find. Their old values are still in the ini.
+	int notFoundCount() const;
+
 	// SHA-1 of the executable as 40 lowercase hex chars; "" on failure.
 	// Identifies the exact client build, unlike the file-mtime PatchDate.
 	std::string computeClientHash() const;
@@ -92,6 +95,7 @@ private:
 
 private:
 	std::string executablePath;
+	int notFound{};
 
 	bool peInfoLoaded{};
 	QWORD imageBase{};

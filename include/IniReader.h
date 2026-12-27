@@ -103,6 +103,13 @@ public:
 
 	string buildString;
 
+	// Like clientHash, but for the last secondary scan. The primary scan writes clientHash.
+	string spawnInfoHash;
+
+	// Whether both scans were made from the game file with this hash. Hashes
+	// that are unknown, as in older ini files, count as a match.
+	bool offsetsMatchBuild(const string& hash) const;
+
 	// PatchDate plus the client build number (e.g. "11/19/2026 (Client #630)")
 	// when BuildString is present, for the main dialog's Patch label.
 	string GetPatchDisplay() const;

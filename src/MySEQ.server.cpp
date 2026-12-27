@@ -52,6 +52,7 @@ using namespace std;
 #define ID_TRAY_SEPARATOR_MENU_ITEM 3003
 #define ID_TRAY_APP_ICON 6000
 #define WM_TRAYICON (WM_USER + 1)
+#define WM_OFFER_SCAN (WM_APP + 1)
 
 // Status heartbeat: periodically checks whether a "Connected" client has
 // gone quiet (no FD_READ in a while) despite the socket still being open,
@@ -105,6 +106,11 @@ TCHAR szWindowClass[MAX_LOADSTRING]; // the main window class name
 
 int nClients = 0;
 
+// Result of the last CheckGameBuild
+DWORD checkedPID	  = 0;
+bool gameBuildDiffers = false;
+string offeredHash; // the game build that a scan was last offered for
+
 // Forward declarations of functions included in this code module:
 ATOM MyRegisterClass(HINSTANCE hInstance);
 BOOL InitInstance(HINSTANCE, int);
@@ -119,6 +125,8 @@ void DoDebugLoop(void*);
 
 static void ShowPatch();
 static bool ApplyIniFiles();
+static void CheckGameBuild();
+static void RecheckGameBuild();
 
 // Services Functions
 void WINAPI ServiceMain(DWORD argc, LPTSTR* argv);
@@ -818,6 +826,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 					}
 					if (netServer.processReceivedData(&memReader) == true)
 						netServer.closeClientSocket();
+					// The client may have switched to another game process
+					CheckGameBuild();
 					break;
 
 				case FD_WRITE: // Room to send the rest of a reply
@@ -849,6 +859,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 																																 : "No offsets");
 						check_delay = 0;
 					}
+					CheckGameBuild();
 				}
 				break;
 
@@ -993,6 +1004,9 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 
 			switch (GetDlgCtrlID((HWND)lParam))
 			{
+				case IDC_TEXT_PATCH:
+					SetTextColor(hdcStatic, gameBuildDiffers ? RGB(200, 90, 0) : GetSysColor(COLOR_MENUTEXT));
+					break;
 				case IDC_TEXT_STATUS:
 					if (server_status == 0) // Starting Up - Red
 						SetTextColor(hdcStatic, RGB(255, 0, 0));
@@ -1104,7 +1118,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				iniReader.openOffsetsFile(offsetsIniFile);
 				bool portApplied = ApplyIniFiles();
 
-				ShowPatch();
+				RecheckGameBuild();
 
 				if (!running)
 					netServer.logEvent("Reload: config reloaded, but the listener failed to reopen (check the port)");
@@ -1154,6 +1168,16 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			// Belt-and-suspenders for any WM_CLOSE that arrives without going
 			// through WM_SYSCOMMAND/SC_CLOSE above.
 			Minimize();
+			return (INT_PTR)TRUE;
+
+		case WM_OFFER_SCAN:
+			// Not while another dialog is open, which may be the Offset Finder
+			if (gameBuildDiffers && IsWindowEnabled(hDlg))
+			{
+				Restore();
+				if (MessageBox(hDlg, "The offsets are for another build of EverQuest than the one that is running. The client may show wrong data or none.\n\nOpen the Offset Finder to scan the game for new offsets?", "MySEQ Server", MB_YESNO | MB_ICONWARNING) == IDYES)
+					DialogBox(hInst, MAKEINTRESOURCE(IDD_EQOFFSETSFINDER), hDlg, OffsetDialog);
+			}
 			return (INT_PTR)TRUE;
 
 		case WM_TRAYICON:
@@ -1385,7 +1409,51 @@ static bool ApplyIniFiles()
 // Shows which game build the offsets are for in the server dialog
 static void ShowPatch()
 {
-	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, netServer.hasOffsets() ? iniReader.GetPatchDisplay().c_str() : "None - run the Offset Finder");
+	string text = netServer.hasOffsets() ? iniReader.GetPatchDisplay() : "None - run the Offset Finder";
+	if (gameBuildDiffers && netServer.hasOffsets())
+		text += " - not the running build";
+	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, text.c_str());
+}
+
+// Compares the attached game with the one that the offsets were scanned from,
+// once for each process. If they differ, says so and offers a scan. Keeps
+// serving data, because a small patch may not have moved the offsets.
+static void CheckGameBuild()
+{
+	DWORD pid = memReader.getCurrentPID();
+	if (pid == 0 || pid == checkedPID || !netServer.hasOffsets())
+		return;
+	checkedPID = pid;
+
+	string path = memReader.getCurrentExePath();
+	EQGameScanner game;
+	game.setExe(path.c_str());
+	string hash = game.computeClientHash();
+
+	gameBuildDiffers = !iniReader.offsetsMatchBuild(hash);
+	ShowPatch();
+	if (!gameBuildDiffers)
+		return;
+
+	cout << "MySEQServer: The offsets are for another build than " << path << endl;
+	netServer.logEvent("The offsets are for another build than " + path + ". Run both Offset Finder scans.");
+	strcpy_s(eqFileName, path.c_str());
+
+	// Ask once for each build, and only after the current message is handled
+	if (h_MySEQServer && hash != offeredHash)
+	{
+		offeredHash = hash;
+		PostMessage(h_MySEQServer, WM_OFFER_SCAN, 0, 0);
+	}
+}
+
+// For when the offsets have changed. Also updates the patch in the window.
+static void RecheckGameBuild()
+{
+	checkedPID		 = 0;
+	gameBuildDiffers = false;
+	ShowPatch();
+	CheckGameBuild();
 }
 
 // Both Offset Finder scans write any changed offsets straight to the ini
@@ -1408,10 +1476,14 @@ static void FinishOffsetScan(HWND hDlg, bool written)
 		ApplyIniFiles();
 	}
 
-	ShowPatch();
+	RecheckGameBuild();
 
 	if (!netServer.hasOffsets())
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Offsets are still missing. Run both scans, and check the log above for \"Not Found\".");
+	else if (scanner.notFoundCount() > 0)
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets were not found and may be out of date. See the log above for details.");
+	else if (!iniReader.offsetsMatchBuild(iniReader.clientHash))
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Saved. Now run the other scan too, because its offsets are for another game build.");
 	else if (written)
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Changed offsets written to the ini file and reloaded.");
 	else
@@ -1425,6 +1497,13 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 		case WM_INITDIALOG:
 		{
 			// attempt to set initial eqgame.exe values
+			if (eqFileName[0] == _T('\0'))
+			{
+				// use the game that is running, if there is one
+				MemReader game;
+				if (game.openFirstProcess("eqgame"))
+					strcpy_s(eqFileName, game.getCurrentExePath().c_str());
+			}
 			if (eqFileName[0] == _T('\0'))
 			{
 				TCHAR basePath[_MAX_PATH];

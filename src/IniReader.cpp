@@ -52,6 +52,8 @@ void IniReader::openFile(const string& _filename)
 	clientHash	= readStringEntry("File Info", "ClientHash");
 	buildString = readStringEntry("File Info", "BuildString");
 
+	spawnInfoHash = readStringEntry("File Info", "SpawnInfoHash");
+
 	if (patchDate == "")
 
 	{
@@ -88,6 +90,15 @@ string IniReader::GetPatchDisplay() const
 
 	string::size_type end = buildString.find(' ', kBanner.size());
 	return patchDate + " (Client #" + buildString.substr(kBanner.size(), end - kBanner.size()) + ")";
+}
+
+bool IniReader::offsetsMatchBuild(const string& hash) const
+{
+	auto matches = [&](const string& scanned)
+	{
+		return hash.empty() || scanned.empty() || _stricmp(scanned.c_str(), hash.c_str()) == 0;
+	};
+	return matches(clientHash) && matches(spawnInfoHash);
 }
 
 void IniReader::openConfigFile(const string& _filename)
