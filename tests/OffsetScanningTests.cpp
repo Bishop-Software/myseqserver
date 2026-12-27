@@ -408,8 +408,7 @@ void TestReadPort()
 }
 
 const char* const kPrimaryNames[] = {"ZoneAddr", "SpawnHeaderAddr", "CharInfo", "TargetAddr", "ItemsAddr", "WorldAddr"};
-const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type",
-	"SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
+const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type", "SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
 
 // The little-endian value of the bytes that the mask marks with 't'
 QWORD CapturedValue(const std::string& pattern, const std::string& mask)
