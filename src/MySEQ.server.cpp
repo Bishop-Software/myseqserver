@@ -25,6 +25,7 @@
 #include <winsvc.h>
 #include "time.h"
 #include <ShellAPI.h>
+#include <CommCtrl.h>
 #include <process.h>
 #include <iostream>
 #include <CommDlg.h>
@@ -180,7 +181,7 @@ void WINAPI ServiceMain(DWORD, LPTSTR*)
 
 		iniReader.openFile(iniFile);
 		iniReader.openConfigFile(configIniFile);
-		iniReader.openOffsetsFile(offsetsIniFile);
+		iniReader.openOffsetsFile(patternsIniFile);
 
 		netServer.init(&iniReader);
 
@@ -199,7 +200,7 @@ void WINAPI ServiceMain(DWORD, LPTSTR*)
 
 		iniReader.openConfigFile(configIniFile);
 
-		iniReader.openOffsetsFile(offsetsIniFile);
+		iniReader.openOffsetsFile(patternsIniFile);
 
 		netServer.init(&iniReader);
 
@@ -472,7 +473,7 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 	else if (!services)
 	{
 		cout << "========================" << endl
-			 << "  MySEQServer v3.1.0.0  " << endl
+			 << "   MySEQServer v3.2.0   " << endl
 			 << "========================" << endl
 			 << endl
 			 << "This software is covered under the GNU Public License (GPL)" << endl
@@ -487,7 +488,7 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	iniReader.openConfigFile(configIniFile);
 
-	iniReader.openOffsetsFile(offsetsIniFile);
+	iniReader.openOffsetsFile(patternsIniFile);
 
 	netServer.hwnd = h_Main;
 
@@ -617,6 +618,10 @@ BOOL InitInstance(HINSTANCE hInstance, int)
 {
 	HWND hWnd;
 	hInst = hInstance; // Store instance handle in our global variable
+
+	// For the links in the About window
+	INITCOMMONCONTROLSEX links = {sizeof(links), ICC_LINK_CLASS};
+	InitCommonControlsEx(&links);
 
 #define WS_SERVERWINDOW (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_BORDER | \
 						 WS_MINIMIZEBOX)
@@ -1026,11 +1031,13 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 		}
 		break;
 		case WM_COMMAND:
-			if (LOWORD(wParam) == IDCLOSE || LOWORD(wParam) == IDCANCEL || LOWORD(wParam) == IDM_EXIT)
+			if (LOWORD(wParam) == IDCANCEL || LOWORD(wParam) == IDM_EXIT)
 			{
 				EndDialog(hDlg, LOWORD(wParam));
 				running = false;
 				FreeConsole();
+				// Wakes the message loop, so that it sees that running is false
+				PostQuitMessage(0);
 				return (INT_PTR)FALSE;
 			}
 			if (LOWORD(wParam) == IDM_ABOUT)
@@ -1115,7 +1122,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				// reload offsets
 				iniReader.openFile(iniFile);
 				iniReader.openConfigFile(configIniFile);
-				iniReader.openOffsetsFile(offsetsIniFile);
+				iniReader.openOffsetsFile(patternsIniFile);
 				bool portApplied = ApplyIniFiles();
 
 				RecheckGameBuild();
@@ -1151,23 +1158,15 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				case SC_MINIMIZE:
 					Minimize();
 					return (INT_PTR)TRUE;
-				case SC_CLOSE:
-					// The titlebar X, Alt+F4, and the system menu's Close all
-					// route here. Minimize to tray instead of letting the
-					// default handling destroy the window -- otherwise the
-					// server keeps running as a windowless, tray-icon-less
-					// background process with no way to bring the UI back.
-					Minimize();
-					return (INT_PTR)TRUE;
 				default:
 					break;
 			}
 			break;
 
 		case WM_CLOSE:
-			// Belt-and-suspenders for any WM_CLOSE that arrives without going
-			// through WM_SYSCOMMAND/SC_CLOSE above.
-			Minimize();
+			// The X, Alt+F4 and Close in the window menu. Exit like File > Exit does:
+			// only closing the window would leave the server running without one.
+			SendMessage(hDlg, WM_COMMAND, IDM_EXIT, 0);
 			return (INT_PTR)TRUE;
 
 		case WM_OFFER_SCAN:
@@ -1253,12 +1252,40 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 }
 
 // Message handler for the About dialog, shown from the server dialog's Help menu.
-INT_PTR CALLBACK AboutDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
+INT_PTR CALLBACK AboutDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
 	switch (message)
 	{
 		case WM_INITDIALOG:
+		{
+			HWND icon = GetDlgItem(hDlg, IDC_ABOUT_ICON);
+			RECT area;
+			GetClientRect(icon, &area);
+			SendMessage(icon, STM_SETICON, (WPARAM)LoadImage(hInst, MAKEINTRESOURCE(IDI_MYSEQSERVER), IMAGE_ICON, area.right, area.bottom, LR_SHARED), 0);
+
+			// A link control has no style to center its text
+			for (int id : {IDC_ABOUT_FORUMS, IDC_ABOUT_PROJECT})
+			{
+				HWND link = GetDlgItem(hDlg, id);
+				GetWindowRect(link, &area);
+				MapWindowPoints(NULL, hDlg, (POINT*)&area, 2);
+				SIZE size = {};
+				SendMessage(link, LM_GETIDEALSIZE, area.right - area.left, (LPARAM)&size);
+				SetWindowPos(link, NULL, (area.left + area.right - size.cx) / 2, area.top, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+			}
 			return (INT_PTR)TRUE;
+		}
+		case WM_NOTIFY:
+		{
+			const NMHDR* header = (const NMHDR*)lParam;
+			if ((header->idFrom == IDC_ABOUT_FORUMS || header->idFrom == IDC_ABOUT_PROJECT) && (header->code == NM_CLICK || header->code == NM_RETURN))
+			{
+				// The server runs as administrator. Explorer opens the browser without those rights.
+				ShellExecuteW(hDlg, L"open", L"explorer.exe", ((const NMLINK*)lParam)->item.szUrl, NULL, SW_SHOWNORMAL);
+				return (INT_PTR)TRUE;
+			}
+			break;
+		}
 		case WM_COMMAND:
 			if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)
 			{
@@ -1642,8 +1669,8 @@ void ReadArgs(int argc, char* argv[])
 		}
 		GetCurrentDirectory(_MAX_PATH, configIniFile);
 		strcat_s(configIniFile, "\\config.ini");
-		GetCurrentDirectory(_MAX_PATH, offsetsIniFile);
-		strcat_s(offsetsIniFile, "\\offsets.ini");
+		GetCurrentDirectory(_MAX_PATH, patternsIniFile);
+		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
 	}
 	else if (arg == "-k")
 	{
@@ -1655,11 +1682,11 @@ void ReadArgs(int argc, char* argv[])
 		mypath					= string(AppPath).substr(0, index);
 		string(mypath)._Copy_s(iniFile, MAX_PATH, index, 0);
 		string(mypath)._Copy_s(configIniFile, _MAX_PATH, index, 0);
-		string(mypath)._Copy_s(offsetsIniFile, _MAX_PATH, index, 0);
+		string(mypath)._Copy_s(patternsIniFile, _MAX_PATH, index, 0);
 
 		strcat_s(iniFile, "\\myseqserver.ini");
 		strcat_s(configIniFile, "\\config.ini");
-		strcat_s(offsetsIniFile, "\\offsets.ini");
+		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
 
 		// Set by InstallService. Services installed by 3.0.3 or older don't have it.
 		if (argc > 2)
@@ -1692,11 +1719,11 @@ void ReadArgs(int argc, char* argv[])
 		mypath					= string(AppPath).substr(0, index);
 		string(mypath)._Copy_s(iniFile, MAX_PATH, index, 0);
 		string(mypath)._Copy_s(configIniFile, _MAX_PATH, index, 0);
-		string(mypath)._Copy_s(offsetsIniFile, _MAX_PATH, index, 0);
+		string(mypath)._Copy_s(patternsIniFile, _MAX_PATH, index, 0);
 
 		strcat_s(iniFile, "\\myseqserver.ini");
 		strcat_s(configIniFile, "\\config.ini");
-		strcat_s(offsetsIniFile, "\\offsets.ini");
+		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
 
 		TCHAR appData[MAX_PATH];
 		if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_APPDATA, NULL, 0, appData)))

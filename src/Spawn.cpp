@@ -227,3 +227,14 @@ void Spawn::packNetBufferWorld(const World& world)
 
 	tempNetBuffer.worldClock.year = world.tempWorldBuffer.year;
 }
+
+void Spawn::packNetBufferVersion(UINT flags, UINT version)
+
+{
+
+	tempNetBuffer = {};
+
+	tempNetBuffer.id = version;
+
+	tempNetBuffer.flags = flags;
+}

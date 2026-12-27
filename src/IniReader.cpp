@@ -256,6 +256,15 @@ string prepareConfigFile(const string& folder, const string& oldConfig)
 	return config;
 }
 
+string findPatternsFile(const string& folder)
+{
+	string patterns = folder + "\\patterns.ini";
+	string oldName	= folder + "\\offsets.ini";
+	if (GetFileAttributes(patterns.c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributes(oldName.c_str()) != INVALID_FILE_ATTRIBUTES)
+		return oldName;
+	return patterns;
+}
+
 QWORD readOffsetEntry(IniReaderInterface* ir_intf, const string& section, const string& entry, QWORD defaultValue)
 {
 	return ir_intf->readStringEntry(section, entry).empty() ? defaultValue : ir_intf->readIntegerEntry(section, entry);
