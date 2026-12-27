@@ -3,7 +3,7 @@
  * EQGameScanner::findEQPointerOffset / findEQAbsolutePointer (which
  * findEQAbsolutePointer's PE-header handling and compareData's x/?/t
  * matching all run through), plus the IniReader::readEscapeStrings
- * decoder that turns a config.ini "Pattern=\x01\x48..." string into the
+ * decoder that turns an offsets.ini "Pattern=\x01\x48..." string into the
  * raw bytes those functions are handed.
  *
  * No real eqgame.exe is needed: each test builds a small synthetic PE32+
@@ -132,7 +132,7 @@ std::vector<BYTE> BuildSyntheticPE(QWORD imageBase, QWORD sectionRVA, QWORD sect
 const QWORD kImageBase		 = 0x140000000ULL;
 const QWORD kSectionRVA		 = 0x1000;
 const QWORD kSectionVSize	 = 0x2000;
-const QWORD kSectionStart	 = 0x400; // matches this repo's own config.ini convention
+const QWORD kSectionStart	 = 0x400; // matches this repo's own offsets.ini convention
 const QWORD kSectionSize	 = 0x2000;
 const std::size_t kBlockSize = 0x2000;
 
@@ -212,7 +212,7 @@ void TestFindEQPointerOffset_ImplausibleValueIsRejected(EQGameScanner& scanner)
 
 void TestFindEQAbsolutePointer_ResolvesRipRelative(EQGameScanner& scanner)
 {
-	// Same shape as config.ini's real ZoneAddr pattern: lea reg,[rip+disp32]
+	// Same shape as offsets.ini's real ZoneAddr pattern: lea reg,[rip+disp32]
 	// immediately followed by another instruction. disp32=0x500 is chosen
 	// so the resolved address lands inside the synthetic section.
 	std::vector<std::pair<QWORD, std::vector<BYTE>>> patches = {
@@ -407,6 +407,71 @@ void TestReadPort()
 	CHECK_EQ(ReadPortFrom("", ""), 5555);
 }
 
+void TestWritePort()
+{
+	const std::string configPath = MakeTempFilePath(".config.ini");
+	IniReader ini;
+	ini.openConfigFile(configPath);
+
+	// Creates the file
+	CHECK(ini.writePort(6003));
+	CHECK_EQ(ini.readPort(), 6003);
+
+	// Keeps the other settings and the comments
+	WriteTextFile(configPath, "; note\n[Server]\nStartMinimized=1\n;Port=5555\n");
+	CHECK(ini.writePort(6004));
+	CHECK(ini.writePort(6005));
+	CHECK_EQ(ini.readPort(), 6005);
+	IniReader reopened;
+	reopened.openConfigFile(configPath);
+	CHECK(reopened.GetStartMinimized());
+	{
+		std::ifstream file(configPath);
+		std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		CHECK(text.find("; note") != std::string::npos);
+		CHECK(text.find(";Port=5555") != std::string::npos);
+		CHECK(text.find("6004") == std::string::npos);
+	}
+	DeleteFileA(configPath.c_str());
+
+	ini.openConfigFile("C:\\no-such-folder\\config.ini");
+	CHECK(!ini.writePort(6006));
+}
+
+void TestPrepareConfigFile()
+{
+	const std::string folder	= MakeTempFilePath(".settings");
+	const std::string oldConfig = MakeTempFilePath(".config.ini");
+	const std::string newConfig = folder + "\\server-config.ini";
+
+	// Nothing to copy: the path is there, but the file is only created on the first save
+	CHECK(prepareConfigFile(folder, oldConfig) == newConfig);
+	CHECK(GetFileAttributesA(newConfig.c_str()) == INVALID_FILE_ATTRIBUTES);
+
+	// Copies the old settings once, and does not touch the old file or the client's
+	WriteTextFile(folder + "\\config.ini", "[SpawnList]\n");
+	WriteTextFile(oldConfig, "[Server]\nPort=6007\n");
+	CHECK(prepareConfigFile(folder, oldConfig) == newConfig);
+	IniReader ini;
+	ini.openConfigFile(newConfig);
+	CHECK_EQ(ini.readPort(), 6007);
+
+	CHECK(ini.writePort(6008));
+	CHECK(prepareConfigFile(folder, oldConfig) == newConfig);
+	CHECK_EQ(ini.readPort(), 6008);
+	ini.openConfigFile(oldConfig);
+	CHECK_EQ(ini.readPort(), 6007);
+	ini.openConfigFile(folder + "\\config.ini");
+	CHECK_EQ(ini.readPort(), 5555);
+
+	CHECK(prepareConfigFile("C:\\no-such-folder\\MySEQ", oldConfig) == oldConfig);
+
+	DeleteFileA((folder + "\\config.ini").c_str());
+	DeleteFileA(newConfig.c_str());
+	DeleteFileA(oldConfig.c_str());
+	RemoveDirectoryA(folder.c_str());
+}
+
 const char* const kPrimaryNames[] = {"ZoneAddr", "SpawnHeaderAddr", "CharInfo", "TargetAddr", "ItemsAddr", "WorldAddr"};
 const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type", "SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
 
@@ -549,6 +614,8 @@ int main()
 	TestComputeClientHash_KnownSha1(scanner);
 	TestComputeClientHash_MissingFileReturnsEmpty(scanner);
 	TestReadPort();
+	TestWritePort();
+	TestPrepareConfigFile();
 	TestScansCreateIniFile(scanner);
 	TestDefaultOffsets();
 

@@ -28,21 +28,23 @@ Closing the window only hides it: the server keeps running in the notification a
 | File | Contents |
 | --- | --- |
 | `myseqserver.ini` | The memory offsets for your build of the EverQuest client. The Offset Finder creates this file. |
-| `config.ini` | Your settings: the port, and whether the server starts minimized |
+| `server-config.ini` | Your settings: the port, and whether the server starts minimized. This file is in `%APPDATA%\MySEQ`. |
 | `offsets.ini` | The byte patterns that the Offset Finder searches for |
 
 If `myseqserver.ini` is missing or has no offsets, the server opens the Offset Finder when it starts. Until both scans are done, the client gets no game data.
 
 **Edit Offsets** opens `myseqserver.ini` in Notepad. Choose **Reload** after you save it.
 
-The download does not contain `config.ini`, because the server uses the defaults without it. To change the port, create `config.ini` next to the program with this text, or add the `Port` line if you already have the file. Then choose **Reload**.
+To change the port, choose **Change** next to it in the server window. The server saves it in `server-config.ini` and uses it right away. Set the same port in the client. You can also edit the file yourself, or create it, and choose **Reload**:
 
 ```ini
 [Server]
 Port=5556
 ```
 
-Extracting a new version over the old one replaces `offsets.ini`, but keeps your `myseqserver.ini` and `config.ini`. Up to version 3.0.3, the port was in `myseqserver.ini`. A port that you set there still works, unless `config.ini` has one too.
+Extracting a new version over the old one replaces `offsets.ini`, but keeps your `myseqserver.ini`. Your settings are in another folder, so they are not affected.
+
+Up to version 3.0.3, the settings were in `config.ini` next to the program. The first time you start a newer version, it copies them to `server-config.ini`, and no longer uses the old file. The port was in `myseqserver.ini`. A port that you set there still works, unless `server-config.ini` has one too.
 
 ## After an EverQuest patch
 
@@ -61,8 +63,8 @@ Each scan saves the offsets that changed to `myseqserver.ini` and loads them rig
 
 | Option | What it does |
 | --- | --- |
-| `-f <file>` | Uses another file instead of `myseqserver.ini`. `config.ini` and `offsets.ini` are then read from the current folder. |
-| `-i` | Installs the server as a Windows service that starts with Windows |
+| `-f <file>` | Uses another file instead of `myseqserver.ini`. The settings and `offsets.ini` are then read from the current folder, with the settings in `config.ini`. |
+| `-i` | Installs the server as a Windows service that starts with Windows. The service uses the settings of the user who installs it. If you installed it with version 3.0.3 or older, install it again. |
 | `-d` | Removes the service |
 
 ## Build

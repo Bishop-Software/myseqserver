@@ -246,6 +246,31 @@ bool NetworkServer::openListenerSocket(bool service)
 	return true;
 }
 
+UINT NetworkServer::getPort() const
+{
+	return port;
+}
+
+void NetworkServer::setPort(UINT newPort)
+{
+	port = newPort;
+}
+
+bool NetworkServer::isPortAvailable(UINT portToCheck)
+{
+	sockaddr_in address{};
+	address.sin_family		= AF_INET;
+	address.sin_addr.s_addr = INADDR_ANY;
+	address.sin_port		= htons(static_cast<u_short>(portToCheck));
+
+	SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+	if (s == INVALID_SOCKET)
+		return false;
+	bool available = bind(s, (const sockaddr*)&address, sizeof(address)) == 0;
+	closesocket(s);
+	return available;
+}
+
 void NetworkServer::openClientSocket()
 {
 	// Wait for incoming connections

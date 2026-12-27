@@ -415,6 +415,25 @@ u_short FindFreePort()
 	return ok ? ntohs(address.sin_port) : (u_short)0;
 }
 
+// #72: the port can be changed while the server runs
+void TestChangePort()
+{
+	u_short oldPort = g_port;
+	CHECK_EQ(g_server->getPort(), oldPort);
+	CHECK(!NetworkServer::isPortAvailable(oldPort));
+
+	g_port = FindFreePort();
+	CHECK(NetworkServer::isPortAvailable(g_port));
+	g_server->setPort(g_port);
+	g_server->closeListenerSocket();
+	CHECK(g_server->openListenerSocket());
+
+	CHECK(NetworkServer::isPortAvailable(oldPort));
+	CHECK(!NetworkServer::isPortAvailable(g_port));
+	TestClient client;
+	CheckZoneReply(client);
+}
+
 bool StartServer()
 {
 	g_port = FindFreePort();
@@ -474,6 +493,7 @@ int main()
 	TestInterruptedProcessSwitch();
 	TestSlowClientGetsWholeReplies();
 	TestUnsentReplyIsDroppedOnNewConnection();
+	TestChangePort();
 	TestNoOffsets(); // last, because it clears the offsets
 
 	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);
