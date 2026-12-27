@@ -36,6 +36,9 @@
 #define IDC_EDIT_PORT                   1041
 #define IDC_BUTTON_PORT                 1042
 #define IDC_TEXT_PORTSTATUS             1043
+#define IDC_ABOUT_ICON                  1044
+#define IDC_ABOUT_FORUMS                1045
+#define IDC_ABOUT_PROJECT               1046
 #define IDC_EQFILENAME                  1033
 #define IDC_EDIT2                       1034
 #define IDC_LOG_EDIT                    1035
@@ -53,7 +56,7 @@
 #define _APS_NO_MFC                     1
 #define _APS_NEXT_RESOURCE_VALUE        134
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         1044
+#define _APS_NEXT_CONTROL_VALUE         1047
 #define _APS_NEXT_SYMED_VALUE           110
 #endif
 #endif
