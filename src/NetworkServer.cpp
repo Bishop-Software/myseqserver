@@ -48,6 +48,12 @@ NetworkServer::NetworkServer()
 	pendingSent	   = 0;
 	logGameData	   = false;
 	loggedNoData   = false;
+	loopCount	   = 0;
+}
+
+void NetworkServer::setEvents(ServerEvents* newEvents)
+{
+	events = newEvents ? newEvents : &noEvents;
 }
 
 NetworkServer::~NetworkServer(void)
@@ -57,7 +63,7 @@ NetworkServer::~NetworkServer(void)
 
 void NetworkServer::listIPAddresses()
 {
-	// Logged to the dialog's log pane rather than a blocking MessageBox, so
+	// Logged rather than shown in a blocking MessageBox, so
 	// listing addresses doesn't stall the UI and the text can be selected/
 	// copied like any other log line.
 	vector<string> seen;
@@ -95,14 +101,14 @@ bool NetworkServer::openListenerSocket(bool service)
 
 	if (WSAStartup(MAKEWORD(1, 1), &wsa) != 0)
 	{
-		MessageBox(NULL, "Error: NetworkServer: Failed to initialize Winsock.", "Failed to initialize Winsock", 0);
+		events->onError("Failed to initialize Winsock", "Error: NetworkServer: Failed to initialize Winsock.");
 		return false;
 	}
 	// Attempt to get a socket
 	sockListener = socket(AF_INET, SOCK_STREAM, 0);
 	if (sockListener == INVALID_SOCKET)
 	{
-		MessageBox(NULL, "Error: NetworkServer: Error creating listener socket.", "Failed to create listener socket.", 0);
+		events->onError("Failed to create listener socket.", "Error: NetworkServer: Error creating listener socket.");
 		return false;
 	}
 
@@ -119,12 +125,7 @@ bool NetworkServer::openListenerSocket(bool service)
 	{
 		cout << "MySEQServer: Failed binding to port: " << port << endl;
 		logEvent("Failed binding to port " + std::to_string(port));
-		std::string str("Failed binding to port: ");
-		std::stringstream strm;
-		strm << dec << port;
-		str.append(strm.str());
-		str.append("\r\nCheck for a suitable port or currently running MySEQ Server.\r\nExiting.");
-		MessageBox(NULL, str.c_str(), "WindSock Error: Failed binding to port.", MB_OK | MB_TOPMOST | MB_ICONERROR);
+		events->onError("Failed binding to port", "Failed binding to port: " + std::to_string(port) + "\r\nCheck for a suitable port or currently running MySEQ Server.\r\nExiting.");
 		return false;
 	}
 
@@ -133,7 +134,7 @@ bool NetworkServer::openListenerSocket(bool service)
 	{
 		if (listen(sockListener, 10) == SOCKET_ERROR)
 		{
-			MessageBox(NULL, "Error: NetworkServer: Listen request failed.", "Listen request failed", 0);
+			events->onError("Listen request failed", "Error: NetworkServer: Listen request failed.");
 			return false;
 		}
 	}
@@ -142,7 +143,7 @@ bool NetworkServer::openListenerSocket(bool service)
 		// Setup the backlog
 		if (listen(sockListener, 10) == SOCKET_ERROR)
 		{
-			MessageBox(NULL, "Error: NetworkServer: Listen request failed.", "Listen request failed", 0);
+			events->onError("Listen request failed", "Error: NetworkServer: Listen request failed.");
 			return false;
 		}
 		// Switch to Non-Blocking mode. Accepted client sockets inherit these events.
@@ -233,15 +234,7 @@ bool NetworkServer::openListenerSocket(bool service)
 			cout << "MySEQServer: Listening on " << inet_ntoa(addr) << ":" << dec << port << endl;
 		}
 
-		// Set the port in the gui
-		if (h_MySEQServer != NULL)
-		{
-			char buffer[65];
-			_itoa_s(port, buffer, 65, 10);
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_PORT, (LPCSTR)&buffer);
-			// Set the best ip address in the gui
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_PRIMARY, (LPCSTR)&active_address);
-		}
+		events->onListening(active_address, port);
 
 		logEvent("Listening on " + std::string(active_address) + ":" + std::to_string(port));
 	}
@@ -280,7 +273,7 @@ void NetworkServer::openClientSocket()
 
 	if (sockClient == INVALID_SOCKET)
 	{
-		MessageBox(NULL, "Error: NetworkServer: Error with connection request.", "Error with connection request", 0);
+		events->onError("Error with connection request", "Error: NetworkServer: Error with connection request.");
 		ostrstream strm;
 		strm << "Error: NetworkServer: Error with connection request 0x" << dec << WSAGetLastError() << ends;
 		throw Exception(EXCLEV_ERROR, strm.str());
@@ -293,11 +286,7 @@ void NetworkServer::openClientSocket()
 	spawnParser.clearNetBuffer();
 
 	zoneName = "StartUp";
-	if (h_MySEQServer)
-	{
-		SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, _T(""));
-		SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, _T(""));
-	}
+	events->onCharacter("", "");
 
 	cout << "MySEQServer: New connection from: " << inet_ntoa(psockAddrIn->sin_addr) << endl;
 	logEvent("New connection from " + std::string(inet_ntoa(psockAddrIn->sin_addr)));
@@ -326,51 +315,9 @@ void NetworkServer::closeListenerSocket()
 
 void NetworkServer::logEvent(const string& message)
 {
-	if (!h_MySEQServer)
-		return;
-
-	HWND hEdit = GetDlgItem(h_MySEQServer, IDC_LOG_EDIT);
-	if (!hEdit)
-		return;
-
-	SYSTEMTIME st;
-	GetLocalTime(&st);
-	char buffer[512];
-	sprintf_s(buffer, "[%02d:%02d:%02d] %s\r\n", st.wHour, st.wMinute, st.wSecond, message.c_str());
-
-	logBuffer += buffer;
-
-	// Trim the oldest 50 lines once we hit 200, so the buffer (and the edit
-	// control's text length) stays bounded during a long-running session.
-	int lineCount = 0;
-	for (char c : logBuffer)
-		if (c == '\n')
-			lineCount++;
-
-	if (lineCount > 200)
-	{
-		size_t cutAt = 0;
-		for (int i = 0; i < 50; i++)
-		{
-			size_t nl = logBuffer.find('\n', cutAt);
-			if (nl == string::npos)
-				break;
-			cutAt = nl + 1;
-		}
-		logBuffer.erase(0, cutAt);
-	}
-
-	// Rewrite the whole control on each update rather than doing an
-	// incremental EM_REPLACESEL insert - the incremental approach showed
-	// repaint/ghosting glitches (old and new lines visually overlapping) on
-	// a plain EDIT control, while a full SetWindowText always repaints
-	// cleanly. The log is small (<=200 lines), so the extra cost is trivial.
-	SetWindowText(hEdit, logBuffer.c_str());
-
-	int textLen = GetWindowTextLength(hEdit);
-	SendMessage(hEdit, EM_SETSEL, (WPARAM)textLen, (LPARAM)textLen);
-	SendMessage(hEdit, EM_SCROLLCARET, 0, 0);
+	events->onLog(message);
 }
+
 bool NetworkServer::requestContains(inc_packet_types pt)
 {
 	return ((clientRequest & pt) != 0);
@@ -414,30 +361,8 @@ void NetworkServer::init(IniReaderInterface* ir_intf)
 	setOffset(OT_ground, ir_intf->readIntegerEntry("Memory Offsets", "ItemsAddr"));
 	setOffset(OT_world, ir_intf->readIntegerEntry("Memory Offsets", "WorldAddr"));
 
-	if (h_MySEQServer)
-	{
-		// Set offsets in GUI
-		TCHAR ot_spawnlist[16];
-		TCHAR ot_self[16];
-		TCHAR ot_target[16];
-		TCHAR ot_zonename[16];
-		TCHAR ot_ground[16];
-		TCHAR ot_world[16];
-		// Put in our offsets in a hex format
-		sprintf_s(ot_spawnlist, "0x%llx", offsets[OT_spawnlist]);
-		sprintf_s(ot_self, "0x%llx", offsets[OT_self]);
-		sprintf_s(ot_target, "0x%llx", offsets[OT_target]);
-		sprintf_s(ot_zonename, "0x%llx", offsets[OT_zonename]);
-		sprintf_s(ot_ground, "0x%llx", offsets[OT_ground]);
-		sprintf_s(ot_world, "0x%llx", offsets[OT_world]);
-		// Update the dialog
-		SetDlgItemText(h_MySEQServer, IDC_TEXT_SPAWNHEADER, ot_spawnlist);
-		SetDlgItemText(h_MySEQServer, IDC_TEXT_CHARINFO, ot_self);
-		SetDlgItemText(h_MySEQServer, IDC_TEXT_TARGETADDR, ot_target);
-		SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONEADDR, ot_zonename);
-		SetDlgItemText(h_MySEQServer, IDC_ITEMSADDR, ot_ground);
-		SetDlgItemText(h_MySEQServer, IDC_TEXT_WORLDADDR, ot_world);
-	}
+	for (int type = 0; type < OT_max; type++)
+		events->onOffset(type, offsets[type]);
 
 	cout << "MySEQServer: Port value and memory offsets read in." << endl;
 	logEvent("Port value and memory offsets read in");
@@ -518,6 +443,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 	QWORD pTemp, pTemp2;
 	string newZoneName;
 	int numSpawns = 0, numItems = 0;
+	int numNpcs = 0, numPlayers = 0, numCorpses = 0;
 
 	// Leave new requests unread until the last reply is fully sent. The FD_WRITE
 	// handler calls back in here once it is.
@@ -564,8 +490,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 			if (mr_intf->getCurrentPID() == (DWORD)clientRequest)
 			{
 				zoneName = "StartUp";
-				SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, _T(""));
-				SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, _T(""));
+				events->onCharacter("", "");
 				break;
 			}
 			if (!mr_intf->openNextProcess("eqgame"))
@@ -580,8 +505,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 				if (originalPID != mr_intf->getCurrentPID())
 				{
 					zoneName = "StartUp";
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, _T(""));
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, _T(""));
+					events->onCharacter("", "");
 				}
 			}
 		}
@@ -676,21 +600,15 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		{
 			logGameData = true;
 			zoneName	= newZoneName;
-			if (h_MySEQServer)
+			if (zoneName != "StartUp")
 			{
-				if (zoneName != "StartUp")
-				{
-					string charName = getCharName(mr_intf);
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, charName.c_str());
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, zoneName.c_str());
-					// force an update of the spawns count numbers on gui
-					loopCount = 50;
-				}
-				else
-				{
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, _T(""));
-					SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, _T(""));
-				}
+				events->onCharacter(zoneName, getCharName(mr_intf));
+				// Report the spawn counts with this request
+				loopCount = 50;
+			}
+			else
+			{
+				events->onCharacter("", "");
 			}
 			spawnParser.packNetBufferStrings(OPT_zone, zoneName, "");
 			spawnParser.pushNetBuffer();
@@ -749,6 +667,17 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 				spawnParser.packNetBufferRaw(OPT_spawns, pTemp);
 				spawnParser.pushNetBuffer();
 				numSpawns++;
+				switch (spawnParser.tempNetBuffer.type)
+				{
+					case 0:
+						numPlayers++;
+						break;
+					case 1:
+						numNpcs++;
+						break;
+					default:
+						numCorpses++;
+				}
 				// Avoid infinite loops from a corrupted/cyclic spawn list
 				if ((numSpawns > kMaxSpawnWalk) || (pTemp == spawnParser.extractNextPointer()))
 					pTemp = 0;
@@ -759,59 +688,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 				pTemp = 0;
 		}
 		if (loopCount > 20)
-		{
-			// Update the gui with the spawn/item counts
-			if (offsets[OT_spawnlist])
-				pTemp = mr_intf->extractRAWPointer(offsets[OT_spawnlist]);
-
-			// Get us to the top of the list
-			for (maxLoop = 0; maxLoop < 2000; maxLoop++)
-			{
-				if (mr_intf->extractToBuffer(pTemp, spawnParser.rawBuffer.data(), spawnParser.largestOffset))
-				{
-					if (spawnParser.extractPrevPointer())
-						pTemp = spawnParser.extractPrevPointer();
-					else
-						break;
-				}
-			}
-			BYTE result;
-			int pcNum = 0, npcNum = 0, corpseNum = 0, tallyCount = 0;
-			while (pTemp)
-			{
-				if (mr_intf->extractToBuffer(pTemp, spawnParser.rawBuffer.data(), spawnParser.largestOffset))
-				{
-					result = spawnParser.extractRawByte(spawnParser.OT_type);
-					switch (result)
-					{
-						case 0:
-							pcNum++;
-							break;
-						case 1:
-							npcNum++;
-							break;
-						default:
-							corpseNum++;
-					}
-					tallyCount++;
-					// Avoid infinite loops from a corrupted/cyclic spawn list
-					if ((tallyCount > kMaxSpawnWalk) || (pTemp == spawnParser.extractNextPointer()))
-						pTemp = 0;
-					else
-						pTemp = spawnParser.extractNextPointer();
-				}
-				else
-					pTemp = 0;
-			}
-
-			char buffer[65];
-			_itoa_s(npcNum, buffer, 65, 10);
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_SPAWNS, (LPCSTR)&buffer);
-			_itoa_s(pcNum, buffer, 65, 10);
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_SPAWNS2, (LPCSTR)&buffer);
-			_itoa_s(corpseNum, buffer, 65, 10);
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_SPAWNS3, (LPCSTR)&buffer);
-		}
+			events->onSpawnCounts(numNpcs, numPlayers, numCorpses);
 	}
 
 	// Send target requests
@@ -889,11 +766,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		}
 		if (loopCount > 20)
 		{
-			// Update the gui with the spawn/item counts
-			char buffer[65];
-			_itoa_s(numItems, buffer, 65, 10);
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_ITEMS, (LPCSTR)&buffer);
-
+			events->onItemCount(numItems);
 			loopCount = 0;
 		}
 	}

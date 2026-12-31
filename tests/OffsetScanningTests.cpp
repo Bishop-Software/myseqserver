@@ -525,7 +525,6 @@ void TestScansCreateIniFile(EQGameScanner& scanner)
 	CHECK(ini.GetPatchDate().empty());
 
 	static NetworkServer server;
-	server.h_MySEQServer = NULL;
 	server.init(&ini);
 	CHECK(!server.hasOffsets());
 
@@ -584,7 +583,6 @@ void TestScansAfterPatch(EQGameScanner& scanner)
 	const std::string oldHash = "7efd594b1a02a596f31e5d598690b384dd3e3ddd";
 
 	static NetworkServer server;
-	server.h_MySEQServer = NULL;
 	IniReader ini;
 	ini.openOffsetsFile(RESOURCES_DIR "/patterns.ini");
 

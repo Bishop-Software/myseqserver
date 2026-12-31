@@ -22,6 +22,7 @@ add_executable(MySEQ.server WIN32
     src/EQGameScanner.cpp
     src/Debugger.cpp
     src/OffsetCheck.cpp
+    src/ServerWindow.cpp
     src/Spawn.cpp
     src/Item.cpp
     src/World.cpp
