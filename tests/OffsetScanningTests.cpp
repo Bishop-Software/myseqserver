@@ -441,6 +441,34 @@ void TestWritePort()
 	CHECK(!ini.writePort(6006));
 }
 
+// #95
+void TestTheme()
+{
+	const std::string configPath = MakeTempFilePath(".config.ini");
+	WriteTextFile(configPath, "[Server]\nPort=6004\n");
+	IniReader ini;
+	ini.openConfigFile(configPath);
+	CHECK(ini.readTheme() == ColorTheme::Light);
+
+	for (ColorTheme theme : {ColorTheme::Dark, ColorTheme::Windows, ColorTheme::Light})
+	{
+		CHECK(ini.writeTheme(theme));
+		CHECK(ini.readTheme() == theme);
+	}
+	CHECK_EQ(ini.readPort(), 6004);
+
+	WriteTextFile(configPath, "[Server]\nTheme=dark\n");
+	ini.openConfigFile(configPath);
+	CHECK(ini.readTheme() == ColorTheme::Dark);
+	WriteTextFile(configPath, "[Server]\nTheme=Purple\n");
+	ini.openConfigFile(configPath);
+	CHECK(ini.readTheme() == ColorTheme::Light);
+	DeleteFileA(configPath.c_str());
+
+	ini.openConfigFile("C:\\no-such-folder\\config.ini");
+	CHECK(!ini.writeTheme(ColorTheme::Dark));
+}
+
 void TestPrepareConfigFile()
 {
 	const std::string folder	= MakeTempFilePath(".settings");
@@ -997,6 +1025,7 @@ int main()
 	TestComputeClientHash_MissingFileReturnsEmpty(scanner);
 	TestReadPort();
 	TestWritePort();
+	TestTheme();
 	TestPrepareConfigFile();
 	TestFindPatternsFile();
 	TestStartupOptions();

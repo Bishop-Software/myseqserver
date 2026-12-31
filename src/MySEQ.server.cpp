@@ -26,6 +26,7 @@
 #include "ServerService.h"
 #include "ServerWindow.h"
 #include "StartupOptions.h"
+#include "Theme.h"
 
 #include "time.h"
 #include <ShellAPI.h>
@@ -66,9 +67,6 @@ using namespace std;
 #define STATUS_HEARTBEAT_INTERVAL_MS 5000
 
 UINT WM_TASKBARCREATED = 0;
-
-// background color
-HBRUSH g_hbrBackground = GetSysColorBrush(COLOR_MENU);
 
 // Bold variant of the server dialog's font, used for its section headers
 // (created in ServerDialog's WM_INITDIALOG, freed on WM_DESTROY).
@@ -126,6 +124,7 @@ INT_PTR CALLBACK PortDialog(HWND, UINT, WPARAM, LPARAM);
 void DoDebugLoop(void*);
 
 static void ShowPatch();
+static void ShowTheme(HWND serverDialog, ColorTheme theme);
 
 // Entry Point for WinMain
 
@@ -190,6 +189,9 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 	LoadString(hInstance, IDC_MYSEQSERVER, szWindowClass, MAX_LOADSTRING);
 	MyRegisterClass(hInstance);
 
+	controller.openIniFiles();
+	SetTheme(iniReader.readTheme());
+
 	// Perform application initialization:
 	if (!InitInstance(hInstance, nCmdShow))
 	{
@@ -216,8 +218,6 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	// Debug priviledges allow us to peek inside the EQ process.
 	memReader.enableDebugPrivileges();
-
-	controller.openIniFiles();
 
 	netServer.hwnd = h_Main;
 
@@ -588,6 +588,9 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				}
 			}
 
+			ShowTheme(hDlg, iniReader.readTheme());
+			UseTheme(hDlg);
+
 			SetTimer(hDlg, IDT_STATUS_HEARTBEAT, STATUS_HEARTBEAT_INTERVAL_MS, NULL);
 
 			return (INT_PTR)TRUE;
@@ -604,7 +607,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			}
 			break;
 		case WM_CTLCOLORDLG:
-			return (INT_PTR)g_hbrBackground;
+			return (INT_PTR)ThemeBackground();
 		case WM_CTLCOLORSTATIC:
 		{
 			HDC hdcStatic = (HDC)wParam;
@@ -622,14 +625,15 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			switch (GetDlgCtrlID((HWND)lParam))
 			{
 				case IDC_TEXT_PATCH:
-					SetTextColor(hdcStatic, connection.gameBuildDiffers() ? RGB(200, 90, 0) : GetSysColor(COLOR_MENUTEXT));
+					SetTextColor(hdcStatic, !connection.gameBuildDiffers() ? ThemeTextColor() : IsDarkTheme() ? RGB(255, 160, 60)
+																											  : RGB(200, 90, 0));
 					break;
 				case IDC_TEXT_STATUS:
 					switch (connection.status())
 					{
 						case ServerStatus::Starting:
 						case ServerStatus::PortClosed:
-							SetTextColor(hdcStatic, RGB(255, 0, 0)); // red
+							SetTextColor(hdcStatic, IsDarkTheme() ? RGB(255, 110, 110) : RGB(255, 0, 0)); // red
 							break;
 						case ServerStatus::Connected:
 							SetTextColor(hdcStatic, RGB(0, 255, 0)); // green
@@ -638,14 +642,14 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 							SetTextColor(hdcStatic, RGB(255, 140, 0)); // orange
 							break;
 						default:
-							SetTextColor(hdcStatic, RGB(0, 0, 255)); // blue
+							SetTextColor(hdcStatic, IsDarkTheme() ? RGB(110, 180, 255) : RGB(0, 0, 255)); // blue
 					}
 					break;
 				default:
-					SetTextColor(hdcStatic, GetSysColor(COLOR_MENUTEXT));
+					SetTextColor(hdcStatic, ThemeTextColor());
 			}
 			SetBkMode(hdcStatic, TRANSPARENT);
-			return (INT_PTR)g_hbrBackground;
+			return (INT_PTR)ThemeBackground();
 		}
 		break;
 		case WM_COMMAND:
@@ -661,6 +665,13 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			if (LOWORD(wParam) == IDM_ABOUT)
 			{
 				DialogBox(hInst, MAKEINTRESOURCE(IDD_ABOUTBOX), hDlg, AboutDialog);
+			}
+			if (LOWORD(wParam) >= IDM_THEME_LIGHT && LOWORD(wParam) <= IDM_THEME_WINDOWS)
+			{
+				ColorTheme theme = (ColorTheme)(LOWORD(wParam) - IDM_THEME_LIGHT);
+				if (!iniReader.writeTheme(theme))
+					serverWindow.onLog("The color theme could not be saved in " + options.configFile);
+				ShowTheme(hDlg, theme);
 			}
 			if (LOWORD(wParam) == IDM_DEBUG_CONSOLE)
 			{
@@ -739,6 +750,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			{
 				// reload offsets
 				controller.reload();
+				ShowTheme(hDlg, iniReader.readTheme());
 			}
 			if (LOWORD(wParam) == IDC_BUTTON3)
 			{
@@ -778,7 +790,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			if (connection.gameBuildDiffers() && IsWindowEnabled(hDlg))
 			{
 				Restore();
-				if (MessageBox(hDlg, "The offsets are for another build of EverQuest than the one that is running. The client may show wrong data or none.\n\nOpen the Offset Finder to scan the game for new offsets?", "MySEQ Server", MB_YESNO | MB_ICONWARNING) == IDYES)
+				if (ShowMessage(hDlg, "The offsets are for another build of EverQuest than the one that is running. The client may show wrong data or none.\n\nOpen the Offset Finder to scan the game for new offsets?", "MySEQ Server", MB_YESNO | MB_ICONWARNING) == IDYES)
 					DialogBox(hInst, MAKEINTRESOURCE(IDD_EQOFFSETSFINDER), hDlg, OffsetDialog);
 			}
 			return (INT_PTR)TRUE;
@@ -877,6 +889,7 @@ INT_PTR CALLBACK AboutDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPar
 				SendMessage(link, LM_GETIDEALSIZE, area.right - area.left, (LPARAM)&size);
 				SetWindowPos(link, NULL, (area.left + area.right - size.cx) / 2, area.top, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
 			}
+			UseTheme(hDlg);
 			return (INT_PTR)TRUE;
 		}
 		case WM_NOTIFY:
@@ -909,6 +922,7 @@ INT_PTR CALLBACK PortDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 		case WM_INITDIALOG:
 			SendDlgItemMessage(hDlg, IDC_EDIT_PORT, EM_SETLIMITTEXT, 5, 0);
 			SetDlgItemInt(hDlg, IDC_EDIT_PORT, netServer.getPort(), FALSE);
+			UseTheme(hDlg);
 			return (INT_PTR)TRUE;
 		case WM_COMMAND:
 			if (LOWORD(wParam) == IDOK)
@@ -968,6 +982,13 @@ private:
 	HCURSOR previousCursor;
 };
 
+// Changes the theme of all windows, and marks it in the menu
+static void ShowTheme(HWND serverDialog, ColorTheme theme)
+{
+	SetTheme(theme);
+	CheckMenuRadioItem(GetMenu(serverDialog), IDM_THEME_LIGHT, IDM_THEME_WINDOWS, IDM_THEME_LIGHT + (UINT)theme, MF_BYCOMMAND);
+}
+
 // Shows which game build the offsets are for in the server dialog
 static void ShowPatch()
 {
@@ -1011,6 +1032,7 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 				eqFileName = FindInstalledGame();
 			}
 			SetDlgItemText(hDlg, IDC_EQFILENAME, eqFileName.c_str());
+			UseTheme(hDlg);
 			if (!netServer.hasOffsets())
 				SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets yet. Find EQgame.exe, then choose Scan Primary and Scan Secondary.");
 

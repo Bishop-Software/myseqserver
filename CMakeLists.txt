@@ -27,6 +27,7 @@ add_executable(MySEQ.server WIN32
     src/ServerService.cpp
     src/ServerWindow.cpp
     src/StartupOptions.cpp
+    src/Theme.cpp
     src/Spawn.cpp
     src/Item.cpp
     src/World.cpp
@@ -61,6 +62,15 @@ add_custom_command(TARGET MySEQ.server POST_BUILD
 # IniReader::readEscapeStrings against synthetic PE/ini files on disk - no
 # real eqgame.exe needed. A plain console app with a process exit code
 # (0 = all checks passed), so it's CI-runnable as-is.
+# Dark mode for the windows. Third-party code, so without our warning options.
+file(GLOB DARKMODELIB_SOURCES third_party/darkmodelib/src/*.cpp)
+add_library(darkmodelib STATIC ${DARKMODELIB_SOURCES})
+target_include_directories(darkmodelib PRIVATE third_party/darkmodelib/include third_party/darkmodelib/src)
+target_compile_definitions(darkmodelib PRIVATE UNICODE _UNICODE _DARKMODELIB_NO_INI_CONFIG)
+target_compile_options(darkmodelib PRIVATE /EHsc)
+set_target_properties(darkmodelib PROPERTIES CXX_STANDARD 20)
+target_link_libraries(darkmodelib PUBLIC comctl32 dwmapi uxtheme gdi32 user32 advapi32)
+target_link_libraries(MySEQ.server PRIVATE darkmodelib)
 add_executable(OffsetScanningTests
     tests/OffsetScanningTests.cpp
     src/StartupOptions.cpp

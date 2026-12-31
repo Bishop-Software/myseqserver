@@ -22,6 +22,7 @@
 #include "ServerWindow.h"
 
 #include "NetworkServer.h"
+#include "Theme.h"
 #include "resource.h"
 
 void ServerWindow::setDialog(HWND newDialog)
@@ -84,7 +85,7 @@ void ServerWindow::onLog(const string& message)
 }
 void ServerWindow::onError(const string& title, const string& text)
 {
-	MessageBox(NULL, text.c_str(), title.c_str(), MB_OK | MB_TOPMOST | MB_ICONERROR);
+	ShowMessage(NULL, text, title, MB_OK | MB_TOPMOST | MB_ICONERROR);
 }
 
 void ServerWindow::onListening(const string& address, UINT port)
