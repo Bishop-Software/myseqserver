@@ -38,17 +38,8 @@
 using namespace std;
 
 bool debug_mode;
-bool services;
-
-bool otherini;
 
 IniReader iniReader;
-
-char iniFile[_MAX_PATH + 1];
-char configIniFile[_MAX_PATH + 1];
-char patternsIniFile[_MAX_PATH + 1];
-
-void ReadArgs(int argc, char* argv[]);
 
 Debugger debugger;
 

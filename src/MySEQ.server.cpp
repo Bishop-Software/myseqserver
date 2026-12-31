@@ -23,9 +23,10 @@
 #include "MySEQ.server.h"
 #include "OffsetCheck.h"
 #include "ClientConnection.h"
+#include "ServerService.h"
 #include "ServerWindow.h"
+#include "StartupOptions.h"
 
-#include <winsvc.h>
 #include "time.h"
 #include <ShellAPI.h>
 #include <CommCtrl.h>
@@ -66,17 +67,8 @@ using namespace std;
 
 UINT WM_TASKBARCREATED = 0;
 
-// #define _DEBUG_SERVICE
-
-// Services Variables
-LPCTSTR lpszServiceName		   = "MySEQServer";
-LPCTSTR lpszServiceNameDisplay = "MySEQ Open";
-SERVICE_STATUS m_ServiceStatus;
-SERVICE_STATUS_HANDLE m_ServiceStatusHandle;
-
 // background color
 HBRUSH g_hbrBackground = GetSysColorBrush(COLOR_MENU);
-bool bRunning;
 
 // Bold variant of the server dialog's font, used for its section headers
 // (created in ServerDialog's WM_INITDIALOG, freed on WM_DESTROY).
@@ -93,9 +85,11 @@ HWND h_MyConsole	 = NULL;
 HWND h_NotePad		 = NULL;
 HMENU g_menu;
 
-TCHAR eqFileName[_MAX_PATH];
-TCHAR eqFilePath[_MAX_PATH];
-TCHAR eqExeName[_MAX_PATH];
+// The EQgame.exe that the Offset Finder scans
+string eqFileName;
+
+// The ini files, and what the command line asks for
+StartupOptions options;
 
 STARTUPINFO siStartupInfo;
 PROCESS_INFORMATION piProcessInfo;
@@ -132,235 +126,6 @@ void DoDebugLoop(void*);
 static void ShowPatch();
 static bool ApplyIniFiles();
 
-// Services Functions
-void WINAPI ServiceMain(DWORD argc, LPTSTR* argv);
-
-void WINAPI ServiceCtrlHandler(DWORD Opcode);
-
-BOOL InstallService();
-
-BOOL DeleteService();
-
-void WINAPI ServiceMain(DWORD, LPTSTR*)
-{
-	m_ServiceStatus.dwServiceType = SERVICE_WIN32;
-
-	m_ServiceStatus.dwCurrentState = SERVICE_START_PENDING;
-
-	m_ServiceStatus.dwControlsAccepted = SERVICE_ACCEPT_STOP;
-
-	m_ServiceStatus.dwWin32ExitCode = 0;
-
-	m_ServiceStatus.dwServiceSpecificExitCode = 0;
-
-	m_ServiceStatus.dwCheckPoint = 0;
-
-	m_ServiceStatus.dwWaitHint = 0;
-
-	m_ServiceStatusHandle = RegisterServiceCtrlHandler(lpszServiceName, ServiceCtrlHandler);
-
-	if (m_ServiceStatusHandle == (SERVICE_STATUS_HANDLE)0)
-	{
-		return;
-	}
-
-	m_ServiceStatus.dwCurrentState = SERVICE_RUNNING;
-
-	m_ServiceStatus.dwCheckPoint = 0;
-
-	m_ServiceStatus.dwWaitHint = 0;
-
-	if (!SetServiceStatus(m_ServiceStatusHandle, &m_ServiceStatus))
-	{
-	}
-
-	bRunning = true;
-
-	while (bRunning)
-	{
-		// Start up service
-
-		memReader.enableDebugPrivileges();
-
-		iniReader.openFile(iniFile);
-		iniReader.openConfigFile(configIniFile);
-		iniReader.openOffsetsFile(patternsIniFile);
-
-		netServer.init(&iniReader);
-
-		netServer.closeListenerSocket();
-
-		// A service will sit here on this step waiting for a client to connect.
-		bRunning = netServer.openListenerSocket(true);
-		if (!bRunning)
-		{
-			// Nobody can see an error message here, so let Windows show that the service stopped
-			m_ServiceStatus.dwWin32ExitCode			  = ERROR_SERVICE_SPECIFIC_ERROR;
-			m_ServiceStatus.dwServiceSpecificExitCode = 1;
-			m_ServiceStatus.dwCurrentState			  = SERVICE_STOPPED;
-			SetServiceStatus(m_ServiceStatusHandle, &m_ServiceStatus);
-			return;
-		}
-
-		netServer.openClientSocket();
-
-		// since we are non-blocking, for services, we will reload the ini
-		// any new connection.  That way restarting services is not necessary
-		// if the offsets are updated.
-
-		iniReader.openFile(iniFile);
-
-		iniReader.openConfigFile(configIniFile);
-
-		iniReader.openOffsetsFile(patternsIniFile);
-
-		netServer.init(&iniReader);
-
-		if (netServer.hasOffsets() && memReader.openFirstProcess("eqgame"))
-		{
-			netServer.enterReceiveLoop(&memReader);
-		}
-
-		netServer.closeClientSocket();
-
-		netServer.closeListenerSocket();
-
-		WSACleanup();
-
-		Sleep(3000);
-	}
-
-	return;
-}
-
-void WINAPI ServiceCtrlHandler(DWORD Opcode)
-{
-	switch (Opcode)
-
-	{
-
-		case SERVICE_CONTROL_PAUSE:
-
-			m_ServiceStatus.dwCurrentState = SERVICE_PAUSED;
-
-			break;
-
-		case SERVICE_CONTROL_CONTINUE:
-
-			m_ServiceStatus.dwCurrentState = SERVICE_RUNNING;
-
-			break;
-
-		case SERVICE_CONTROL_STOP:
-
-			m_ServiceStatus.dwWin32ExitCode = 0;
-
-			m_ServiceStatus.dwCurrentState = SERVICE_STOPPED;
-
-			m_ServiceStatus.dwCheckPoint = 0;
-
-			m_ServiceStatus.dwWaitHint = 0;
-
-			SetServiceStatus(m_ServiceStatusHandle, &m_ServiceStatus);
-
-			bRunning = false;
-
-			break;
-
-		case SERVICE_CONTROL_INTERROGATE:
-
-			break;
-	}
-
-	return;
-}
-
-BOOL InstallService()
-{
-	SERVICE_DESCRIPTION sd;
-	TCHAR szDesc[] = TEXT("This is the MySEQ Open Service for Everquest");
-	SC_HANDLE schSCManager;
-	SC_HANDLE schService;
-	TCHAR ServiceAppPath[MAX_PATH + 1];
-
-	GetModuleFileNameA(0, ServiceAppPath, MAX_PATH);
-
-	// The service runs as another user, whose AppData folder is not the one with the settings
-	string serviceCommand = "\"" + string(ServiceAppPath) + "\" -k \"" + configIniFile + "\"";
-
-	schSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-
-	if (schSCManager == NULL)
-	{
-
-		return false;
-	}
-	LPCTSTR lpszBinaryPathName = serviceCommand.c_str();
-
-	schService = CreateService(schSCManager, lpszServiceName,
-
-		lpszServiceNameDisplay, // service name to display
-
-		SERVICE_ALL_ACCESS, // desired access
-
-		SERVICE_WIN32_OWN_PROCESS, // service type
-
-		SERVICE_AUTO_START, // start type
-
-		SERVICE_ERROR_NORMAL, // error control type
-
-		lpszBinaryPathName, // service's binary
-
-		NULL, // no load ordering group
-
-		NULL, // no tag identifier
-
-		NULL, // no dependencies
-
-		NULL, // LocalSystem account
-
-		NULL); // no password
-
-	if (schService != NULL)
-	{
-		sd.lpDescription = szDesc;
-		ChangeServiceConfig2(schService, SERVICE_CONFIG_DESCRIPTION, &sd);
-	}
-
-	if (schService == NULL)
-	{
-		return false;
-	}
-
-	CloseServiceHandle(schService);
-
-	return true;
-}
-
-BOOL DeleteService()
-{
-	SC_HANDLE schSCManager;
-	SC_HANDLE hService;
-
-	schSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-
-	if (schSCManager == NULL)
-		return false;
-
-	hService = OpenService(schSCManager, lpszServiceName, SERVICE_ALL_ACCESS);
-
-	if (hService == NULL)
-		return false;
-
-	if (DeleteService(hService) == 0)
-		return false;
-
-	if (CloseServiceHandle(hService) == 0)
-		return false;
-
-	return true;
-}
-
 // Entry Point for WinMain
 
 int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
@@ -382,15 +147,9 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	// This is trigger for re-creating system tray icon if taskbar is restarted while minimized
 	WM_TASKBARCREATED = RegisterWindowMessageA("TaskbarCreated");
-	// Read command line parameters
 
-	int argc	= 0;
-	char** argv = NULL;
-
-	argc = __argc;
-	argv = __argv;
-
-	ReadArgs(argc, argv);
+	const vector<string> args(__argv + 1, __argv + __argc);
+	options = readStartupOptions(args, getStartupFolders());
 
 	// Not a documented command-line option — set internally by the Tools >
 	// Debug Console menu item when it launches a second instance of this exe,
@@ -401,51 +160,30 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 	debug_mode = (debugConsoleEnv != NULL);
 	free(debugConsoleEnv);
 
-	string arg;
-
-	if (argc > 1)
+	switch (options.mode)
 	{
-		arg = argv[1];
-		if (arg == "-i")
-		{
-			DeleteService();
-
-			if (InstallService())
+		case StartupOptions::Mode::Server:
+			break;
+		case StartupOptions::Mode::Service:
+			RunServerService(options, iniReader, memReader, netServer);
+			return 0;
+		case StartupOptions::Mode::InstallService:
+			if (InstallServerService(options.configFile))
 				MessageBox(NULL, "MySEQ Open Services Installed Sucessfully", "MySEQ Open Service Installer", 0);
 			else
 				MessageBox(NULL, "Error Installing MySEQ Open Services", "MySEQ Open Service Installer", 0);
-
 			return 0;
-		}
-
-		if (arg == "-d")
-		{
-			if (DeleteService())
+		case StartupOptions::Mode::RemoveService:
+			if (RemoveServerService())
 				MessageBox(NULL, "MySEQ Open Services UnInstalled Sucessfully", "MySEQ Open Service Uninstaller", 0);
 			else
 				MessageBox(NULL, "Error UnInstalling MySEQ Open Services", "MySEQ Open Service Uninstaller", 0);
-
 			return 0;
-		}
-
-		if (arg == "-k")
-		{
-			static TCHAR serviceName[]			= TEXT("MySEQServer");
-			SERVICE_TABLE_ENTRY DispatchTable[] = {{serviceName, ServiceMain}, {NULL, NULL}};
-
-			StartServiceCtrlDispatcher(DispatchTable);
-
-			return 0;
-		}
+		case StartupOptions::Mode::Unknown:
+			string usage = "Unknown option: " + args[0] + "\n\nOptions:\n-f <file>\tUse another file instead of myseqserver.ini\n-i\tInstall the server as a Windows service\n-d\tRemove the service";
+			MessageBox(NULL, usage.c_str(), "MySEQ Server", MB_OK | MB_ICONERROR);
+			return 1;
 	}
-
-	if (argc > 1 && !services && !otherini)
-	{
-		string usage = "Unknown option: " + arg + "\n\nOptions:\n-f <file>\tUse another file instead of myseqserver.ini\n-i\tInstall the server as a Windows service\n-d\tRemove the service";
-		MessageBox(NULL, usage.c_str(), "MySEQ Server", MB_OK | MB_ICONERROR);
-		return 1;
-	}
-
 	// Initialize global strings
 	LoadString(hInstance, IDS_APP_TITLE, szTitle, MAX_LOADSTRING);
 	LoadString(hInstance, IDC_MYSEQSERVER, szWindowClass, MAX_LOADSTRING);
@@ -464,7 +202,7 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 			 << "========================" << endl
 			 << endl;
 	}
-	else if (!services)
+	else
 	{
 		cout << "========================" << endl
 			 << "   MySEQServer v3.2.0   " << endl
@@ -478,11 +216,11 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 	// Debug priviledges allow us to peek inside the EQ process.
 	memReader.enableDebugPrivileges();
 
-	iniReader.openFile(iniFile);
+	iniReader.openFile(options.offsetsFile);
 
-	iniReader.openConfigFile(configIniFile);
+	iniReader.openConfigFile(options.configFile);
 
-	iniReader.openOffsetsFile(patternsIniFile);
+	iniReader.openOffsetsFile(options.patternsFile);
 
 	netServer.hwnd = h_Main;
 
@@ -492,8 +230,8 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	if (!debug_mode)
 	{
-		serverWindow.onLog("Offsets file: " + string(iniFile));
-		serverWindow.onLog("Settings file: " + string(configIniFile));
+		serverWindow.onLog("Offsets file: " + options.offsetsFile);
+		serverWindow.onLog("Settings file: " + options.configFile);
 		netServer.init(&iniReader);
 
 		running = netServer.openListenerSocket(false);
@@ -502,8 +240,8 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 		if (!netServer.hasOffsets())
 		{
-			cout << "MySEQServer: No offsets in " << iniFile << endl;
-			serverWindow.onLog("No offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+			cout << "MySEQServer: No offsets in " << options.offsetsFile << endl;
+			serverWindow.onLog("No offsets in " + options.offsetsFile + ". Run both Offset Finder scans.");
 			Restore();
 			// Opens the Offset Finder once the message loop runs
 			if (h_MySEQServer)
@@ -993,7 +731,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 					// we need to add a space in front of file opening, for command line
 					TCHAR commandLine[MAX_PATH];
 					strcpy_s(commandLine, " ");
-					strcat_s(commandLine, iniFile);
+					strcat_s(commandLine, options.offsetsFile.c_str());
 					CreateProcess(notePad,
 						commandLine,
 						0,
@@ -1008,9 +746,9 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			if (LOWORD(wParam) == IDC_BUTTON2)
 			{
 				// reload offsets
-				iniReader.openFile(iniFile);
-				iniReader.openConfigFile(configIniFile);
-				iniReader.openOffsetsFile(patternsIniFile);
+				iniReader.openFile(options.offsetsFile);
+				iniReader.openConfigFile(options.configFile);
+				iniReader.openOffsetsFile(options.patternsFile);
 				bool portApplied = ApplyIniFiles();
 
 				connection.recheckGameBuild();
@@ -1020,7 +758,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				else if (!portApplied)
 					serverWindow.onLog("Reload: offsets reloaded, but the port was not changed");
 				else if (!netServer.hasOffsets())
-					serverWindow.onLog("Reload: no offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+					serverWindow.onLog("Reload: no offsets in " + options.offsetsFile + ". Run both Offset Finder scans.");
 				else
 					serverWindow.onLog("Reload: offsets and config reloaded successfully");
 			}
@@ -1197,7 +935,7 @@ static string ChangePort(UINT newPort)
 		return "Port " + std::to_string(newPort) + " can't be used. Another program has it, or Windows reserves it. Choose another one.";
 
 	if (!iniReader.writePort(newPort))
-		return "The port could not be saved in " + string(configIniFile);
+		return "The port could not be saved in " + options.configFile;
 
 	if (portChanged)
 	{
@@ -1205,7 +943,7 @@ static string ChangePort(UINT newPort)
 		netServer.closeListenerSocket();
 		running = netServer.openListenerSocket(false);
 	}
-	serverWindow.onLog("Port " + std::to_string(newPort) + " saved in " + configIniFile + ". Set the same port in the MySEQ client.");
+	serverWindow.onLog("Port " + std::to_string(newPort) + " saved in " + options.configFile + ". Set the same port in the MySEQ client.");
 	return "";
 }
 
@@ -1238,39 +976,15 @@ INT_PTR CALLBACK PortDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 	return (INT_PTR)FALSE;
 }
 
-// Checks whether <baseDir><subPath>\eqgame.exe exists (subPath must begin
-// with a path separator, e.g. "\\sony\\everquest", or be empty to check
-// baseDir itself). On success, fills outExePath with the full path to
-// eqgame.exe, optionally fills outDir with the resolved directory and
-// outExeName with "eqgame.exe", and returns true. On failure, none of the
-// outputs are touched, so callers can chain candidates with ||.
-static bool TryEqGamePath(const TCHAR* baseDir, const TCHAR* subPath, TCHAR* outDir, TCHAR* outExePath, TCHAR* outExeName)
+// Looks for EQgame.exe in the folders where EverQuest is usually installed
+static string FindInstalledGame()
 {
-	TCHAR candidateDir[_MAX_PATH];
-	strcpy_s(candidateDir, baseDir);
-	strcat_s(candidateDir, subPath);
-
-	if (_access(candidateDir, 0) != 0)
-		return false;
-
-	TCHAR candidateExe[_MAX_PATH];
-	strcpy_s(candidateExe, candidateDir);
-	strcat_s(candidateExe, "\\eqgame.exe");
-
-	if (_access(candidateExe, 0) != 0)
-		return false;
-
-	if (outDir)
-		strcpy_s(outDir, _MAX_PATH, candidateDir);
-
-	strcpy_s(outExePath, _MAX_PATH, candidateExe);
-
-	if (outExeName)
-		strcpy_s(outExeName, _MAX_PATH, "eqgame.exe");
-
-	return true;
+	TCHAR programFiles[_MAX_PATH]  = "";
+	TCHAR currentFolder[_MAX_PATH] = "";
+	SHGetFolderPath(NULL, CSIDL_PROGRAM_FILES, NULL, 0, programFiles);
+	GetCurrentDirectory(_MAX_PATH, currentFolder);
+	return findEqGame(programFiles, currentFolder);
 }
-
 // Shows a wait cursor and disables the Offset Finder's scan buttons for as
 // long as a scan is running, so a click registers visibly even though the
 // scan itself runs synchronously on the dialog's thread.
@@ -1336,7 +1050,7 @@ void MainServerWindow::onGameBuild(bool differs, const string& path, bool firstT
 	if (!differs)
 		return;
 
-	strcpy_s(eqFileName, path.c_str());
+	eqFileName = path;
 
 	// Ask once for each build, and only after the current message is handled
 	if (h_MySEQServer && firstTime)
@@ -1406,7 +1120,7 @@ static void FinishOffsetScan(HWND hDlg, const ScanResult& result)
 	const bool written = result.count(ScannedOffset::State::Written) > 0;
 
 	// The primary scan writes the patch date even if no offset changed
-	iniReader.openFile(iniFile);
+	iniReader.openFile(options.offsetsFile);
 
 	if (written)
 	{
@@ -1437,26 +1151,18 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 	{
 		case WM_INITDIALOG:
 		{
-			// attempt to set initial eqgame.exe values
-			if (eqFileName[0] == _T('\0'))
+			if (eqFileName.empty())
 			{
 				// use the game that is running, if there is one
 				MemReader game;
 				if (game.openFirstProcess("eqgame"))
-					strcpy_s(eqFileName, game.getCurrentExePath().c_str());
+					eqFileName = game.getCurrentExePath();
 			}
-			if (eqFileName[0] == _T('\0'))
+			if (eqFileName.empty())
 			{
-				TCHAR basePath[_MAX_PATH];
-				if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_PROGRAM_FILES, NULL, 0, basePath)))
-				{
-					TryEqGamePath(basePath, "\\sony\\everquest", NULL, eqFileName, NULL) || TryEqGamePath(basePath, "\\soe\\everquest", NULL, eqFileName, NULL) || TryEqGamePath(basePath, "\\everquest", NULL, eqFileName, NULL);
-				}
+				eqFileName = FindInstalledGame();
 			}
-
-			if (eqFileName[0] != _T('\0'))
-				SetDlgItemText(hDlg, IDC_EQFILENAME, eqFileName);
-
+			SetDlgItemText(hDlg, IDC_EQFILENAME, eqFileName.c_str());
 			if (!netServer.hasOffsets())
 				SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets yet. Find EQgame.exe, then choose Scan Primary and Scan Secondary.");
 
@@ -1473,7 +1179,7 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 					// synchronously on this thread, so give some feedback that a
 					// click was registered rather than the dialog looking frozen.
 					ScopedScanCursor scanCursor(hDlg);
-					scanner.setExe(eqFileName);
+					scanner.setExe(eqFileName.c_str());
 					FinishOffsetScan(hDlg, scanner.ScanExecutable(&iniReader, &netServer, true));
 					// EndDialog(hDlg, IDOK);
 					break;
@@ -1481,7 +1187,7 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 				case IDC_BUTTON3:
 				{
 					ScopedScanCursor scanCursor(hDlg);
-					scanner.setExe(eqFileName);
+					scanner.setExe(eqFileName.c_str());
 					FinishOffsetScan(hDlg, scanner.ScanSecondary(&iniReader, true));
 					// EndDialog(hDlg, IDOK);
 					break;
@@ -1490,157 +1196,32 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 					EndDialog(hDlg, IDCANCEL);
 					break;
 				case IDC_BUTTON1:
+				{
+					// Starts at the file that is shown
+					TCHAR chosenFile[_MAX_PATH];
+					strcpy_s(chosenFile, eqFileName.c_str());
 
-					GetDlgItemText(hDlg, IDC_EQFILENAME, eqFileName, _MAX_PATH);
-					OPENFILENAME ofn;
-					ZeroMemory(&ofn, sizeof(ofn));
-					ofn.lStructSize = sizeof(ofn);
-					ofn.hwndOwner	= hDlg;
-					ofn.lpstrFilter = "EverQuest Executable (eqgame.exe)\0eqgame.exe\0All Files (*.*)\0*.*\0";
-
-					ofn.nMaxFile = _MAX_PATH;
-					// if we have an already selected eqgame, set path to it's patch
-
-					// no eqgame selected, so use some default paths, checked in order:
-					// "c:\program files\sony online entertainment\installed games\everquest\"
-					// "c:\program files\sony\everquest\"
-					// "c:\program files\soe\everquest\"
-					// "c:\program files\everquest\"
-					// current working directory
-					if (eqExeName[0] == _T('\0'))
-					{
-						TCHAR basePath[_MAX_PATH];
-						if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_PROGRAM_FILES, NULL, 0, basePath)))
-						{
-							TryEqGamePath(basePath, "\\Sony Online Entertainment\\Installed Games\\EverQuest", eqFilePath, eqFileName, eqExeName) || TryEqGamePath(basePath, "\\sony\\everquest", eqFilePath, eqFileName, eqExeName) || TryEqGamePath(basePath, "\\soe\\everquest", eqFilePath, eqFileName, eqExeName) || TryEqGamePath(basePath, "\\everquest", eqFilePath, eqFileName, eqExeName);
-						}
-						if (eqExeName[0] == _T('\0'))
-						{
-							GetCurrentDirectory(_MAX_PATH, eqFilePath);
-							TryEqGamePath(eqFilePath, "", NULL, eqFileName, eqExeName);
-						}
-						if (eqExeName[0] != _T('\0'))
-							ofn.lpstrInitialDir = eqFilePath;
-					}
-					if (ofn.lpstrInitialDir == 0)
-					{
-						if (eqFilePath[0] == _T('\0'))
-							GetCurrentDirectory(_MAX_PATH, eqFilePath);
-						ofn.lpstrInitialDir = eqFilePath;
-					}
-					ofn.lpstrFile = eqExeName;
-
-					ofn.Flags		= OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
-					ofn.lpstrDefExt = "exe";
-					struct _stat buffer;
-					memset((void*)&buffer, 0, sizeof(buffer));
+					OPENFILENAME ofn = {sizeof(ofn)};
+					ofn.hwndOwner	 = hDlg;
+					ofn.lpstrFilter	 = "EverQuest Executable (eqgame.exe)\0eqgame.exe\0All Files (*.*)\0*.*\0";
+					ofn.lpstrFile	 = chosenFile;
+					ofn.nMaxFile	 = _MAX_PATH;
+					ofn.lpstrDefExt	 = "exe";
+					ofn.Flags		 = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
 					if (GetOpenFileName(&ofn))
 					{
-
-						strcpy_s(eqFileName, eqExeName);
+						eqFileName = chosenFile;
 						SetDlgItemText(hDlg, IDC_EDIT2, "");
-						SetDlgItemText(hDlg, IDC_EQFILENAME, eqFileName);
+						SetDlgItemText(hDlg, IDC_EQFILENAME, chosenFile);
 					}
-
 					break;
+				}
 			}
 			break;
 		default:
 			return FALSE;
 	}
 	return TRUE;
-}
-
-void ReadArgs(int argc, char* argv[])
-{
-	string arg;
-
-	if (argc > 1)
-
-		arg = argv[1];
-
-	services = (arg == "-k");
-
-	otherini = (arg == "-f");
-
-	if ((arg == "-f") && (argc > 2))
-	{
-		string::size_type index = string(argv[2]).find_last_of("\\/");
-		if (index != string::npos)
-		{
-			// assume that it contains entire path and file name
-			strcpy_s(iniFile, argv[2]);
-		}
-		else
-		{
-			GetCurrentDirectory(_MAX_PATH, iniFile);
-
-			strcat_s(iniFile, "\\");
-
-			strcat_s(iniFile, argv[2]);
-		}
-		GetCurrentDirectory(_MAX_PATH, configIniFile);
-		strcat_s(configIniFile, "\\config.ini");
-		GetCurrentDirectory(_MAX_PATH, patternsIniFile);
-		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
-	}
-	else if (arg == "-k")
-	{
-		TCHAR AppPath[MAX_PATH + 1];
-		string mypath;
-		iniFile[0] = _T('\0');
-		GetModuleFileName(0, AppPath, MAX_PATH);
-		string::size_type index = string(AppPath).find_last_of("\\/");
-		mypath					= string(AppPath).substr(0, index);
-		string(mypath)._Copy_s(iniFile, MAX_PATH, index, 0);
-		string(mypath)._Copy_s(configIniFile, _MAX_PATH, index, 0);
-		string(mypath)._Copy_s(patternsIniFile, _MAX_PATH, index, 0);
-
-		strcat_s(iniFile, "\\myseqserver.ini");
-		strcat_s(configIniFile, "\\config.ini");
-		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
-
-		// Set by InstallService. Services installed by 3.0.3 or older don't have it.
-		if (argc > 2)
-			strcpy_s(configIniFile, argv[2]);
-
-#ifdef _DEBUG_CONSOLE
-
-		AllocConsole();
-		// Redirect the streams to the console
-		FILE* stream;
-		freopen_s(&stream, "CON", "w", stdout);
-		std::cout.clear();
-		freopen_s(&stream, "CON", "r", stdin);
-		std::cin.clear();
-
-		ios::sync_with_stdio();
-
-		printf("%s\n", AppPath);
-		printf("%s\n", mypath);
-		printf("%s\n", iniFile);
-#endif
-	}
-	else
-	{
-		TCHAR AppPath[MAX_PATH + 1];
-		string mypath;
-		iniFile[0] = _T('\0');
-		GetModuleFileName(0, AppPath, MAX_PATH);
-		string::size_type index = string(AppPath).find_last_of("\\/");
-		mypath					= string(AppPath).substr(0, index);
-		string(mypath)._Copy_s(iniFile, MAX_PATH, index, 0);
-		string(mypath)._Copy_s(configIniFile, _MAX_PATH, index, 0);
-		string(mypath)._Copy_s(patternsIniFile, _MAX_PATH, index, 0);
-
-		strcat_s(iniFile, "\\myseqserver.ini");
-		strcat_s(configIniFile, "\\config.ini");
-		strcpy_s(patternsIniFile, findPatternsFile(patternsIniFile).c_str());
-
-		TCHAR appData[MAX_PATH];
-		if (SUCCEEDED(SHGetFolderPath(NULL, CSIDL_APPDATA, NULL, 0, appData)))
-			strcpy_s(configIniFile, prepareConfigFile(string(appData) + "\\MySEQ", configIniFile).c_str());
-	}
 }
 
 // Entry point for a second instance of this exe launched in debug mode (see

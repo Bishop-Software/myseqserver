@@ -76,6 +76,24 @@ const SpawnInfoOffsetEntry kSpawnInfoOffsets[] = {
 EQGameScanner::EQGameScanner() = default;
 
 EQGameScanner::~EQGameScanner() = default;
+string findEqGame(const string& programFiles, const string& currentFolder)
+{
+	const string folders[] = {
+		programFiles + "\\Sony Online Entertainment\\Installed Games\\EverQuest",
+		programFiles + "\\sony\\everquest",
+		programFiles + "\\soe\\everquest",
+		programFiles + "\\everquest",
+		currentFolder};
+
+	for (const string& folder : folders)
+	{
+		const string exe = folder + "\\eqgame.exe";
+		if (GetFileAttributes(exe.c_str()) != INVALID_FILE_ATTRIBUTES)
+			return exe;
+	}
+	return "";
+}
+
 void EQGameScanner::setExe(const TCHAR* str)
 {
 	executablePath = str;

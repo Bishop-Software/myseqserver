@@ -123,7 +123,9 @@
     <ClInclude Include="include\Debugger.h" />
     <ClInclude Include="include\OffsetCheck.h" />
     <ClInclude Include="include\ServerEvents.h" />
+    <ClInclude Include="include\ServerService.h" />
     <ClInclude Include="include\ServerWindow.h" />
+    <ClInclude Include="include\StartupOptions.h" />
     <ClInclude Include="include\EQGameScanner.h" />
     <ClInclude Include="include\IniReader.h" />
     <ClInclude Include="include\Item.h" />
@@ -140,7 +142,9 @@
     <ClCompile Include="src\ClientConnection.cpp" />
     <ClCompile Include="src\Debugger.cpp" />
     <ClCompile Include="src\OffsetCheck.cpp" />
+    <ClCompile Include="src\ServerService.cpp" />
     <ClCompile Include="src\ServerWindow.cpp" />
+    <ClCompile Include="src\StartupOptions.cpp" />
     <ClCompile Include="src\EQGameScanner.cpp" />
     <ClCompile Include="src\IniReader.cpp" />
     <ClCompile Include="src\Item.cpp" />

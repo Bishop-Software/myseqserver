@@ -60,6 +60,10 @@ struct ScanResult
 	string text() const;
 };
 
+// The path of EQgame.exe in one of the folders where EverQuest is usually
+// installed, or else in the current folder. Empty if it is in none of them.
+string findEqGame(const string& programFiles, const string& currentFolder);
+
 class EQGameScanner
 {
 public:
