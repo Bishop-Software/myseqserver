@@ -26,7 +26,7 @@ help:
 
 # myseqserver.ini is left out, so that extracting a new version keeps the user's
 # offsets. The server's Offset Finder creates it.
-RELFILES += server.exe resources/patterns.ini LICENSE
+RELFILES += server.exe resources/patterns.ini LICENSE third_party/THIRD-PARTY-NOTICES.txt
 
 .PHONY : release
 release: $(RELFILES)

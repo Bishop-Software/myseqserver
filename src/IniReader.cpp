@@ -292,6 +292,24 @@ bool IniReader::writePort(UINT port)
 	return WritePrivateProfileString("Server", "Port", std::to_string(port).c_str(), configfilename.c_str()) != 0;
 }
 
+ColorTheme IniReader::readTheme() const
+{
+	char theme[16] = "";
+	GetPrivateProfileString("Server", "Theme", "", theme, sizeof(theme), configfilename.c_str());
+	if (_stricmp(theme, "Dark") == 0)
+		return ColorTheme::Dark;
+	if (_stricmp(theme, "Windows") == 0)
+		return ColorTheme::Windows;
+	return ColorTheme::Light;
+}
+
+bool IniReader::writeTheme(ColorTheme theme)
+{
+	const char* name = theme == ColorTheme::Dark ? "Dark" : theme == ColorTheme::Windows ? "Windows"
+																						 : "Light";
+	return WritePrivateProfileString("Server", "Theme", name, configfilename.c_str()) != 0;
+}
+
 bool IniReader::writeStringEntry(const string& section, const string& entry, const string& value, bool config)
 
 {
