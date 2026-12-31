@@ -98,7 +98,7 @@ private:
 
 	void scanForFloatFromAddress(MemReaderInterface* mr_intf, const string& args);
 
-	void scanForFloat(MemReaderInterface* mr_intf, const string& args, QWORD pStart, bool yankPstart);
+	void scanForFloat(MemReaderInterface* mr_intf, const vector<string>& tokens, QWORD pStart, const char* usage);
 
 	int tokenizeString(const string& input, vector<string>& tokens);
 

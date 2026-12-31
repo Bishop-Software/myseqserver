@@ -82,11 +82,12 @@ The program is then in `cmake-build-release`, with copies of the ini files from 
 
 ## Test
 
-Build first, then run both test programs. They do not need EverQuest.
+Build first, then run the test programs. They do not need EverQuest.
 
 ```powershell
 .\cmake-build-release\OffsetScanningTests.exe
 .\cmake-build-release\NetworkServerTests.exe
+.\cmake-build-release\DebuggerTests.exe
 ```
 
 ## Protocol

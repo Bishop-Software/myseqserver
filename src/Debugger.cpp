@@ -20,7 +20,10 @@
 
 #include "stdafx.h"
 #include "Debugger.h"
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 // tolower() is only well-defined for values representable as unsigned char
@@ -33,6 +36,35 @@
 #define DISPLAY_SPAWN_ITEM(off, member) cout << "    " << spawnParser.ptrNames[spawnParser.off] << " -> " << spawnParser.tempNetBuffer.member << endl
 
 #define DISPLAY_SPAWN_ITEMI(off, member) cout << "    " << spawnParser.ptrNames[spawnParser.off] << " -> " << spawnParser.tempNetBuffer.member << endl
+
+// How far sft, sfs and sfa search from the start of the spawn
+static const QWORD kFloatScanSize = 0x1000;
+
+// Secondary offsets are positions within a spawn, which is far smaller than this
+static const QWORD kMaxSecondaryOffset = 0xffff;
+
+// Reads a whole string as a hex number, with or without 0x. Returns false if it is anything else.
+static bool parseHex(const string& text, QWORD& value)
+{
+	size_t start = text.find_first_not_of(" \t");
+	size_t end	 = text.find_last_not_of(" \t");
+	if (start == string::npos || !isxdigit((unsigned char)text[start]))
+		return false;
+
+	string number = text.substr(start, end - start + 1);
+	char* rest	  = NULL;
+	errno		  = 0;
+	value		  = strtoull(number.c_str(), &rest, 16);
+	return errno == 0 && *rest == '\0';
+}
+
+// Reads a whole string as a decimal number. Returns false if it is anything else.
+static bool parseFloat(const string& text, float& value)
+{
+	char* rest = NULL;
+	value	   = strtof(text.c_str(), &rest);
+	return rest != text.c_str() && rest[strspn(rest, " \t")] == '\0' && isfinite(value);
+}
 
 Debugger::Debugger()
 {
@@ -237,85 +269,64 @@ void Debugger::displayCurrentOffsets()
 
 void Debugger::setOffset(bool primary, const string& args)
 {
-	int parm1Int, parm2Int, i, OT_max;
-
-	string parm1String;
-
-	stringstream element(args);
-
-	bool useIndex = true;
-
 	// Primary offsets are in this Debugger class, but Secondary offsets live in the Spawn class.
-	if (primary)
-		OT_max = this->OT_max;
-	else
-		OT_max = spawnParser.OT_max;
+	const int count		= primary ? (int)OT_max : (int)Spawn::OT_max;
+	const string* names = primary ? ptrNames : spawnParser.ptrNames;
 
-	// Process the input parameters as either (string + int) or (int + int)
-	if (!(element >> parm1Int))
+	// The last word is the value. Everything before it is the index or the name, which can have a space.
+	string text		 = args.substr(0, args.find_last_not_of(" \t") + 1);
+	size_t separator = text.find_last_of(" \t");
+	QWORD value		 = 0;
+
+	if (separator == string::npos || !parseHex(text.substr(separator + 1), value))
 	{
-		element.clear();
-
-		if (!(element >> parm1String))
-			return;
-
-		useIndex = false;
-	}
-
-	if (!(element >> hex >> parm2Int))
+		cout << "    Error: '" << args << "' is not an offset and a hex value." << endl;
+		cout << "    Proper usage - " << (primary ? "spo pSelf 0x140ecc0c8" : "sso Level 0x250") << endl;
 		return;
+	}
 
-	// If the user has input parameter 1 as a string, determine the appropriate offset index.
-	if (!useIndex)
+	string wanted = text.substr(0, text.find_last_not_of(" \t", separator) + 1);
+	wanted.erase(0, wanted.find_first_not_of(" \t"));
+	TO_LOWER(wanted);
+
+	int index = 0;
+	for (; index < count; index++)
 	{
-		string ptrName;
+		string name = names[index];
+		TO_LOWER(name);
+		if (wanted == name || wanted == to_string(index))
+			break;
+	}
 
-		string parm1Str(parm1String);
-
-		TO_LOWER(parm1Str);
-
-		parm1Int = OT_max;
-
-		for (i = 0; i < OT_max; i++)
-		{
-			if (primary)
-				ptrName = ptrNames[i];
-			else
-				ptrName = spawnParser.ptrNames[i];
-
-			TO_LOWER(ptrName);
-
-			if (parm1Str == ptrName)
-			{
-				parm1Int = i;
-				break;
-			}
-		}
+	if (index == count)
+	{
+		cout << "    Error: there is no " << (primary ? "primary" : "secondary") << " offset '" << wanted << "'. Use d to list them." << endl;
+		return;
 	}
 
 	if (primary)
 	{
-		if (setOffset((offset_types)parm1Int, parm2Int))
-		{
-			if (parm1Int < OT_max)
-				cout << " Primary offset #" << parm1Int << " (" << ptrNames[parm1Int] << ") was set to 0x" << hex << parm2Int << endl;
-		}
-		else
-			cout << " Failed to set primary offset" << endl;
+		offsets[index] = value;
 	}
 	else
 	{
-		if (parm1Int >= spawnParser.OT_max)
+		if (value > kMaxSecondaryOffset)
 		{
-			cout << " Failed to set secondary offset" << endl;
-
+			cout << "    Error: a secondary offset can't be larger than 0x" << hex << kMaxSecondaryOffset << dec << "." << endl;
 			return;
 		}
 
-		spawnParser.offsets[parm1Int] = parm2Int;
+		spawnParser.offsets[index] = (UINT)value;
 
-		cout << " Secondary offset #" << parm1Int << " (" << spawnParser.ptrNames[parm1Int] << ") was set to 0x" << hex << parm2Int << endl;
+		// Spawn::init sized the buffer for the offsets in the ini file
+		if (spawnParser.largestOffset < (UINT)value + 30)
+		{
+			spawnParser.largestOffset = (UINT)value + 30;
+			spawnParser.rawBuffer.resize(spawnParser.largestOffset);
+		}
 	}
+
+	cout << (primary ? " Primary" : " Secondary") << " offset #" << dec << index << " (" << names[index] << ") was set to 0x" << hex << value << dec << endl;
 }
 
 void Debugger::examineRawMemory(MemReaderInterface* mr_intf, offset_types ot)
@@ -700,20 +711,20 @@ void Debugger::showProcesses(MemReaderInterface* mr_intf, string processName)
 
 void Debugger::scanForFloatFromTarget(MemReaderInterface* mr_intf, const string& args)
 {
-	QWORD pStart;
+	vector<string> tokens;
 
-	pStart = mr_intf->extractRAWPointer(offsets[OT_target]);
+	tokenizeString(args, tokens);
 
-	scanForFloat(mr_intf, args, pStart, false);
+	scanForFloat(mr_intf, tokens, mr_intf->extractRAWPointer(offsets[OT_target]), "sft X,Y,Z");
 }
 
 void Debugger::scanForFloatFromSelf(MemReaderInterface* mr_intf, const string& args)
 {
-	QWORD pStart;
+	vector<string> tokens;
 
-	pStart = mr_intf->extractRAWPointer(offsets[OT_self]);
+	tokenizeString(args, tokens);
 
-	scanForFloat(mr_intf, args, pStart, false);
+	scanForFloat(mr_intf, tokens, mr_intf->extractRAWPointer(offsets[OT_self]), "sfs X,Y,Z");
 }
 
 void Debugger::scanForUINTFromSelf(MemReaderInterface* mr_intf, QWORD size, const string& args)
@@ -745,113 +756,64 @@ void Debugger::scanForBYTEFromSelf(MemReaderInterface* mr_intf, QWORD size, cons
 
 void Debugger::scanForFloatFromAddress(MemReaderInterface* mr_intf, const string& args)
 {
+	const char* usage = "sfa X,Y,Z,Address";
+
 	vector<string> tokens;
 
-	tokenizeString(args, tokens);
+	QWORD pStart = 0;
 
-	scanForFloat(mr_intf, args, (QWORD)strtoull(tokens[3].c_str(), NULL, 16), false);
+	if (tokenizeString(args, tokens) != 4 || !parseHex(tokens[3], pStart))
+	{
+		cout << "    Error: '" << args << "' is not three numbers and a hex address." << endl;
+		cout << "    Proper usage - " << usage << endl;
+
+		return;
+	}
+
+	tokens.pop_back();
+
+	scanForFloat(mr_intf, tokens, pStart, usage);
 }
 
-void Debugger::scanForFloat(MemReaderInterface* mr_intf, const string& args, QWORD pStart, bool yankPstart)
+void Debugger::scanForFloat(MemReaderInterface* mr_intf, const vector<string>& tokens, QWORD pStart, const char* usage)
 {
 	const int INVALID = -100000;
 
-	float xFind, yFind, zFind;
+	float find[3] = {INVALID, INVALID, INVALID};
 
 	float xTemp, yTemp, zTemp;
-
-	vector<string> tokens;
 
 	QWORD pFloat, pEnd;
 
 	bool xMatch, yMatch, zMatch;
 
-	bool sCheck, dCheck, tCheck;
+	bool valid = tokens.size() >= 1 && tokens.size() <= 3;
 
-	// First get our x/y/z values if given
+	for (size_t i = 0; valid && i < tokens.size(); i++)
+		valid = parseFloat(tokens[i], find[i]);
 
-	xFind = yFind = zFind = INVALID;
-
-	sCheck = dCheck = tCheck = false;
-
-	switch (tokenizeString(args, tokens))
+	if (!valid)
 	{
-		case 4:
-			if (yankPstart)
-			{
+		cout << "    Error: expected one to three numbers, separated by commas." << endl;
+		cout << "    Proper usage - " << usage << endl;
 
-				pStart = strtol(tokens[3].c_str(), NULL, 16);
-				pStart = pStart - kEQImageBase + mr_intf->getCurrentBaseAddress();
-			}
-			xFind = (float)atof(tokens[0].c_str());
-
-			yFind = (float)atof(tokens[1].c_str());
-
-			zFind = (float)atof(tokens[2].c_str());
-
-			tCheck = true;
-
-			break;
-
-		case 3:
-			xFind = (float)atof(tokens[0].c_str());
-
-			yFind = (float)atof(tokens[1].c_str());
-
-			if (yankPstart)
-			{
-				pStart = atoi(tokens[2].c_str());
-				pStart = pStart - kEQImageBase + mr_intf->getCurrentBaseAddress();
-
-				dCheck = true;
-			}
-			else
-			{
-				zFind = (float)atof(tokens[2].c_str());
-
-				tCheck = true;
-			}
-
-			break;
-
-		case 2:
-			xFind = (float)atof(tokens[0].c_str());
-
-			if (yankPstart)
-			{
-				pStart = atoi(tokens[1].c_str());
-				pStart = pStart - kEQImageBase + mr_intf->getCurrentBaseAddress();
-
-				sCheck = true;
-			}
-			else
-			{
-				yFind = (float)atof(tokens[1].c_str());
-
-				dCheck = true;
-			}
-
-			break;
-
-		case 1:
-			xFind = (float)atof(tokens[0].c_str());
-
-			sCheck = true;
-
-			break;
-
-		default:
-			break;
+		return;
 	}
 
-	if (pStart == 0)
-		return;
+	const float xFind = find[0], yFind = find[1], zFind = find[2];
 
-	// For target searches, limit search to 4K. Otherwise scan 64M
-	if (yankPstart)
-		pEnd = pStart + 0x1000;
-	else
-		pEnd = pStart + 0x4000000;
+	const bool sCheck = tokens.size() == 1, dCheck = tokens.size() == 2, tCheck = tokens.size() == 3;
+
+	if (pStart == 0)
+	{
+		cout << "    Error: there is no spawn to scan. Check the offset, and that the game is running." << endl;
+
+		return;
+	}
+
+	pEnd = pStart + kFloatScanSize;
+
+	cout << " Scanning from 0x" << hex << pStart << " to 0x" << pEnd << dec << endl;
 
 	// First try and get to the initial spawn entity
 	for (pFloat = pStart; pFloat < pEnd; pFloat += 4)
