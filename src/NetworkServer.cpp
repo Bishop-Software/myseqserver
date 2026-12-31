@@ -46,6 +46,8 @@ NetworkServer::NetworkServer()
 	LastProcess	   = 0;
 	change_process = false;
 	pendingSent	   = 0;
+	logGameData	   = false;
+	loggedNoData   = false;
 }
 
 NetworkServer::~NetworkServer(void)
@@ -286,7 +288,8 @@ void NetworkServer::openClientSocket()
 	// Don't carry a half-finished process switch or reply over from the last connection
 	change_process = false;
 	pendingOutput.clear();
-	pendingSent = 0;
+	pendingSent	 = 0;
+	loggedNoData = false;
 	spawnParser.clearNetBuffer();
 
 	zoneName = "StartUp";
@@ -521,12 +524,16 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 	if (hasPendingOutput())
 		return false;
 
-	quickInfo = false;
-
 	if (LastProcess != mr_intf->getCurrentPID())
 	{
-		quickInfo	= true;
+		logGameData = true;
 		LastProcess = mr_intf->getCurrentPID();
+		if (LastProcess)
+		{
+			std::stringstream strm;
+			strm << "Reading game process " << LastProcess << ", base address 0x" << hex << mr_intf->getCurrentBaseAddress();
+			logEvent(strm.str());
+		}
 	}
 
 	// Wait for request from the client
@@ -600,13 +607,26 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		spawnParser.packNetBufferRaw(OPT_process, 0);
 		spawnParser.pushNetBuffer();
 
-		// No process is attached on this path, so there are no spawns/items to count
-		// (that count only happens further down, once a valid process is walked).
-		if (quickInfo)
-			cout << "MySEQServer: sending keep-alive (no valid process or no offsets)" << endl;
+		if (!loggedNoData)
+		{
+			loggedNoData = true;
+			logEvent(hasOffsets() ? "No game process found, so there is no data to send yet" : "No offsets, so there is no data to send");
+		}
 
 		return !sendReply();
 	}
+	loggedNoData = false;
+
+	// The addresses that this request reads from, for the log
+	std::stringstream addresses;
+	auto addAddress = [&addresses](const char* name, QWORD address)
+	{
+		addresses << (addresses.tellp() > 0 ? ", " : "") << name << " ";
+		if (address)
+			addresses << "0x" << hex << address;
+		else
+			addresses << "none";
+	};
 
 	// Send get_process requests
 	if (requestContains(IPT_getproc))
@@ -654,8 +674,8 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		// Only send zonename response if zone changed
 		if (newZoneName != zoneName)
 		{
-			quickInfo = true;
-			zoneName  = newZoneName;
+			logGameData = true;
+			zoneName	= newZoneName;
 			if (h_MySEQServer)
 			{
 				if (zoneName != "StartUp")
@@ -675,9 +695,6 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 			spawnParser.packNetBufferStrings(OPT_zone, zoneName, "");
 			spawnParser.pushNetBuffer();
 		}
-
-		if (quickInfo)
-			cout << "MySEQServer: Zonename is " << newZoneName << endl;
 	}
 
 	// Send player requests
@@ -688,8 +705,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		if (offsets[OT_self])
 			pTemp = mr_intf->extractRAWPointer(offsets[OT_self]);
 
-		if (quickInfo)
-			cout << "MySEQServer: pSelf is 0x" << hex << pTemp << endl;
+		addAddress("self", pTemp);
 
 		if (pTemp)
 			if (mr_intf->extractToBuffer(pTemp, spawnParser.rawBuffer.data(), spawnParser.largestOffset))
@@ -702,10 +718,10 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 	// Send spawnlist requests
 	if (requestContains(IPT_spawns))
 	{
-		pTemp = pTemp2 = 0;
+		pTemp = 0;
 
 		if (offsets[OT_spawnlist])
-			pTemp = pTemp2 = mr_intf->extractRAWPointer(offsets[OT_spawnlist]);
+			pTemp = mr_intf->extractRAWPointer(offsets[OT_spawnlist]);
 
 		/* As of TSS, after shrouds or hover, this pointer may point to a spawn in the
 			middle of the list. Back up to the top of the spawn list just to be sure we
@@ -721,16 +737,9 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 			}
 		}
 
-		if (quickInfo)
-		{
-			cout << "MySEQServer: pSpawnlist is 0x" << hex << pTemp << endl;
-
-			if (maxLoop == 2000)
-				cout << "MySEQServer: Warning: maxLoop reached finding pSpawnlist!" << endl;
-
-			if (pTemp != pTemp2)
-				cout << "MySEQServer: pSpawnlist changed from INI setting of 0x" << hex << pTemp2 << " to " << pTemp << endl;
-		}
+		addAddress("spawns", pTemp);
+		if (pTemp && maxLoop == 2000)
+			addresses << " (start of the list not found)";
 		loopCount++;
 
 		while (pTemp)
@@ -813,8 +822,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		if (offsets[OT_target])
 			pTemp = mr_intf->extractRAWPointer(offsets[OT_target]);
 
-		if (quickInfo)
-			cout << "MySEQServer: pTarget is 0x" << hex << pTemp << endl;
+		addAddress("target", pTemp);
 
 		if (pTemp)
 		{
@@ -860,10 +868,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		{
 			pTemp = mr_intf->extractPointer(pTemp2);
 		}
-		if (quickInfo)
-		{
-			cout << "MySEQServer: pItems is 0x" << hex << pTemp << endl;
-		}
+		addAddress("items", pTemp);
 
 		while (pTemp)
 		{
@@ -901,8 +906,7 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 		if (offsets[OT_world])
 			pTemp = mr_intf->extractRAWPointer(offsets[OT_world]);
 
-		if (quickInfo)
-			cout << "MySEQServer: pWorldInfo is 0x" << hex << pTemp << endl;
+		addAddress("world", pTemp);
 
 		if (pTemp)
 			if (mr_intf->extractToBuffer(pTemp, worldParser.rawBuffer.data(), worldParser.largestOffset))
@@ -913,10 +917,16 @@ bool NetworkServer::processReceivedData(MemReaderInterface* mr_intf)
 			}
 	}
 
-	// Send spawn information (most other information is also packed into a spawn structure)
-	// Show the spawncount (minus the zonename and yourself, if there is targeted mob we will get one extra)
-	if (quickInfo && spawnParser.getNetBufferSize())
-		cout << "MySEQServer: numSpawns(" << dec << numSpawns << ") numItems(" << numItems << ")" << endl;
+	// A request without the spawns has no counts to show, so wait for one that has them
+	if (logGameData && requestContains(IPT_spawns))
+	{
+		logGameData	   = false;
+		string summary = "Zone " + (zoneName.empty() || zoneName == "StartUp" ? "unknown" : zoneName) + ": " + std::to_string(numSpawns) + " spawns";
+		if (requestContains(IPT_ground))
+			summary += ", " + std::to_string(numItems) + " items";
+		logEvent(summary);
+		logEvent("Addresses: " + addresses.str());
+	}
 
 	return !sendReply();
 }

@@ -66,10 +66,12 @@ class FakeMemReader : public MemReaderInterface
 {
 public:
 	int memoryReads = 0;
+	bool valid		= true;
+	DWORD pid		= 42;
 
 	bool isValid() override
 	{
-		return true;
+		return valid;
 	}
 	bool openFirstProcess(const string&, bool) override
 	{
@@ -113,7 +115,7 @@ public:
 	}
 	DWORD getCurrentPID() override
 	{
-		return 42;
+		return pid;
 	}
 	QWORD getCurrentBaseAddress() override
 	{
@@ -237,7 +239,7 @@ public:
 	{
 		int count = 0;
 		records.clear();
-		if (!read((char*)&count, sizeof(count)) || count < 0 || count > kSpawnCount)
+		if (!read((char*)&count, sizeof(count)) || count < 0 || count > kSpawnCount + 10)
 			return false;
 		records.resize((size_t)count);
 		return count == 0 || read((char*)records.data(), records.size() * sizeof(netBuffer_t));
@@ -436,6 +438,61 @@ void TestNoOffsets()
 	CheckVersionReply();
 }
 
+int CountInLog(HWND log, const char* text)
+{
+	std::string content((size_t)GetWindowTextLengthA(log) + 1, '\0');
+	content.resize((size_t)GetWindowTextA(log, &content[0], (int)content.size()));
+
+	int count = 0;
+	for (size_t at = content.find(text); at != std::string::npos; at = content.find(text, at + 1))
+		count++;
+	return count;
+}
+
+// #67: the window's log shows what only console mode used to print
+void TestGameDataInLog()
+{
+	HWND dialog = CreateWindowA("STATIC", "", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+	HWND log	= CreateWindowA("EDIT", "", WS_CHILD | ES_MULTILINE, 0, 0, 0, 0, dialog, (HMENU)(INT_PTR)IDC_LOG_EDIT, NULL, NULL);
+	CHECK(dialog != NULL && log != NULL);
+	if (!dialog || !log)
+		return;
+	g_server->h_MySEQServer = dialog;
+	g_reader.pid			= 43;
+
+	{
+		TestClient client;
+		std::vector<netBuffer_t> records;
+		const int everything = NetworkServer::IPT_zone | NetworkServer::IPT_self | NetworkServer::IPT_target | NetworkServer::IPT_spawns | NetworkServer::IPT_ground | NetworkServer::IPT_world;
+
+		// The zone alone has no counts to show
+		CheckZoneReply(client);
+		CHECK_EQ(CountInLog(log, "Reading game process 43, base address 0x0"), 1);
+		CHECK_EQ(CountInLog(log, "Zone "), 0);
+
+		// Written once, not for each request
+		for (int i = 0; i < 3; i++)
+		{
+			client.request(everything);
+			CHECK(client.readReply(records));
+		}
+		CHECK_EQ(CountInLog(log, "Zone qeynos: 4000 spawns, 0 items"), 1);
+		CHECK_EQ(CountInLog(log, "Addresses: self none, spawns 0x1, target none, items none, world none"), 1);
+
+		g_reader.valid = false;
+		for (int i = 0; i < 3; i++)
+		{
+			client.request(everything);
+			CHECK(client.readReply(records));
+		}
+		CHECK_EQ(CountInLog(log, "No game process found"), 1);
+		g_reader.valid = true;
+	}
+
+	g_server->h_MySEQServer = NULL;
+	DestroyWindow(dialog);
+}
+
 u_short FindFreePort()
 {
 	sockaddr_in address{};
@@ -528,6 +585,7 @@ int main()
 	TestSlowClientGetsWholeReplies();
 	TestUnsentReplyIsDroppedOnNewConnection();
 	TestChangePort();
+	TestGameDataInLog();
 	TestNoOffsets(); // last, because it clears the offsets
 
 	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);
