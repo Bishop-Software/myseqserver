@@ -1481,10 +1481,9 @@ static void RecheckGameBuild()
 
 // Reads values from the running game with the offsets in the ini file, so that
 // the user can compare them with the game
-static OffsetCheck CheckRunningGame()
+static OffsetCheck CheckRunningGame(const string& scannedHash)
 {
 	OffsetCheck check;
-	string scannedHash = scanner.computeClientHash();
 	if (!netServer.hasOffsets() || !iniReader.offsetsMatchBuild(scannedHash))
 	{
 		check.text = "Not checked yet. Run the other scan too.\r\n";
@@ -1513,35 +1512,34 @@ static OffsetCheck CheckRunningGame()
 	return check;
 }
 
-// Puts the results of the checks above those of the scan. Returns the number of problems.
-static int ShowOffsetChecks(HWND hDlg)
+// Shows the results of the scan, below those of the checks. Returns the number of problems.
+static int ShowScanResult(HWND hDlg, const ScanResult& result)
 {
 	OffsetCheck distances = CheckOffsetDistances(&iniReader);
-	OffsetCheck live	  = CheckRunningGame();
+	OffsetCheck live	  = CheckRunningGame(result.clientHash);
 
 	string text = "[Values in the game]\r\n" + live.text + "\r\n";
 	if (distances.problems > 0)
 		text = "[Warning]\r\n" + distances.text + "\r\n" + text;
 
-	HWND edit = GetDlgItem(hDlg, IDC_EDIT2);
-	string scanResult((size_t)GetWindowTextLength(edit) + 1, '\0');
-	scanResult.resize((size_t)GetWindowText(edit, &scanResult[0], (int)scanResult.size()));
-	SetWindowText(edit, (text + scanResult).c_str());
+	SetDlgItemText(hDlg, IDC_EDIT2, (text + result.text()).c_str());
 
 	return distances.problems + live.problems;
 }
 
-// Both Offset Finder scans write any changed offsets straight to the ini
-// (EQGameScanner::ScanExecutable/ScanSecondary with write_out); when one
-// did, reload so the running server picks the new values up, then report
-// the outcome in the status line.
-static void FinishOffsetScan(HWND hDlg, bool written)
+// Both Offset Finder scans write any changed offsets straight to the ini file.
+// If there are any, reload it so the running server picks the new values up.
+// Then show the results, with the outcome in the status line.
+static void FinishOffsetScan(HWND hDlg, const ScanResult& result)
 {
-	if (!scanner.executableExists())
+	if (!result.fileFound)
 	{
+		SetDlgItemText(hDlg, IDC_EDIT2, result.text().c_str());
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Scan failed - see the log above for details.");
 		return;
 	}
+
+	const bool written = result.count(ScannedOffset::State::Written) > 0;
 
 	// The primary scan writes the patch date even if no offset changed
 	iniReader.openFile(iniFile);
@@ -1553,13 +1551,13 @@ static void FinishOffsetScan(HWND hDlg, bool written)
 
 	RecheckGameBuild();
 
-	int problems = ShowOffsetChecks(hDlg);
+	int problems = ShowScanResult(hDlg, result);
 
 	if (!netServer.hasOffsets())
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Offsets are still missing. Run both scans, and check the log above for \"Not Found\".");
 	else if (problems > 0)
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets may be wrong. See the top of the log above for details.");
-	else if (scanner.notFoundCount() > 0)
+	else if (result.count(ScannedOffset::State::NotFound) > 0)
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets were not found and may be out of date. See the log above for details.");
 	else if (!iniReader.offsetsMatchBuild(iniReader.clientHash))
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Saved. Now run the other scan too, because its offsets are for another game build.");
@@ -1612,7 +1610,7 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 					// click was registered rather than the dialog looking frozen.
 					ScopedScanCursor scanCursor(hDlg);
 					scanner.setExe(eqFileName);
-					FinishOffsetScan(hDlg, scanner.ScanExecutable(hDlg, &iniReader, &netServer, true));
+					FinishOffsetScan(hDlg, scanner.ScanExecutable(&iniReader, &netServer, true));
 					// EndDialog(hDlg, IDOK);
 					break;
 				}
@@ -1620,7 +1618,7 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 				{
 					ScopedScanCursor scanCursor(hDlg);
 					scanner.setExe(eqFileName);
-					FinishOffsetScan(hDlg, scanner.ScanSecondary(hDlg, &iniReader, &netServer, true));
+					FinishOffsetScan(hDlg, scanner.ScanSecondary(&iniReader, true));
 					// EndDialog(hDlg, IDOK);
 					break;
 				}
