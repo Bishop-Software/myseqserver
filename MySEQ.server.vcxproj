@@ -120,6 +120,7 @@
   <ItemGroup>
     <ClInclude Include="include\Common.h" />
     <ClInclude Include="include\Debugger.h" />
+    <ClInclude Include="include\OffsetCheck.h" />
     <ClInclude Include="include\EQGameScanner.h" />
     <ClInclude Include="include\IniReader.h" />
     <ClInclude Include="include\Item.h" />
@@ -134,6 +135,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Debugger.cpp" />
+    <ClCompile Include="src\OffsetCheck.cpp" />
     <ClCompile Include="src\EQGameScanner.cpp" />
     <ClCompile Include="src\IniReader.cpp" />
     <ClCompile Include="src\Item.cpp" />

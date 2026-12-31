@@ -21,6 +21,7 @@
 #include "stdafx.h"
 
 #include "MySEQ.server.h"
+#include "OffsetCheck.h"
 
 #include <winsvc.h>
 #include "time.h"
@@ -1466,6 +1467,58 @@ static void RecheckGameBuild()
 	CheckGameBuild();
 }
 
+// Reads values from the running game with the offsets in the ini file, so that
+// the user can compare them with the game
+static OffsetCheck CheckRunningGame()
+{
+	OffsetCheck check;
+	string scannedHash = scanner.computeClientHash();
+	if (!netServer.hasOffsets() || !iniReader.offsetsMatchBuild(scannedHash))
+	{
+		check.text = "Not checked yet. Run the other scan too.\r\n";
+		return check;
+	}
+
+	// With more than one game running, prefer one with a character in a zone
+	MemReader game;
+	bool gameRuns = false;
+	bool found	  = false;
+	for (bool open = game.openFirstProcess("eqgame"); open && !check.hasCharacter; open = game.openNextProcess("eqgame"))
+	{
+		gameRuns = true;
+		EQGameScanner exe;
+		exe.setExe(game.getCurrentExePath().c_str());
+		if (exe.computeClientHash() != scannedHash)
+			continue;
+		found = true;
+		check = CheckLiveValues(&game, &iniReader);
+	}
+
+	if (!gameRuns)
+		check.text = "EverQuest is not running, so the values could not be checked.\r\n";
+	else if (!found)
+		check.text = "The running game is not the EQgame.exe that was scanned, so the values could not be checked.\r\n";
+	return check;
+}
+
+// Puts the results of the checks above those of the scan. Returns the number of problems.
+static int ShowOffsetChecks(HWND hDlg)
+{
+	OffsetCheck distances = CheckOffsetDistances(&iniReader);
+	OffsetCheck live	  = CheckRunningGame();
+
+	string text = "[Values in the game]\r\n" + live.text + "\r\n";
+	if (distances.problems > 0)
+		text = "[Warning]\r\n" + distances.text + "\r\n" + text;
+
+	HWND edit = GetDlgItem(hDlg, IDC_EDIT2);
+	string scanResult((size_t)GetWindowTextLength(edit) + 1, '\0');
+	scanResult.resize((size_t)GetWindowText(edit, &scanResult[0], (int)scanResult.size()));
+	SetWindowText(edit, (text + scanResult).c_str());
+
+	return distances.problems + live.problems;
+}
+
 // Both Offset Finder scans write any changed offsets straight to the ini
 // (EQGameScanner::ScanExecutable/ScanSecondary with write_out); when one
 // did, reload so the running server picks the new values up, then report
@@ -1488,8 +1541,12 @@ static void FinishOffsetScan(HWND hDlg, bool written)
 
 	RecheckGameBuild();
 
+	int problems = ShowOffsetChecks(hDlg);
+
 	if (!netServer.hasOffsets())
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Offsets are still missing. Run both scans, and check the log above for \"Not Found\".");
+	else if (problems > 0)
+		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets may be wrong. See the top of the log above for details.");
 	else if (scanner.notFoundCount() > 0)
 		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets were not found and may be out of date. See the log above for details.");
 	else if (!iniReader.offsetsMatchBuild(iniReader.clientHash))

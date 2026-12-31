@@ -21,6 +21,7 @@ add_executable(MySEQ.server WIN32
     src/MemReader.cpp
     src/EQGameScanner.cpp
     src/Debugger.cpp
+    src/OffsetCheck.cpp
     src/Spawn.cpp
     src/Item.cpp
     src/World.cpp
@@ -57,6 +58,7 @@ add_custom_command(TARGET MySEQ.server POST_BUILD
 # (0 = all checks passed), so it's CI-runnable as-is.
 add_executable(OffsetScanningTests
     tests/OffsetScanningTests.cpp
+    src/OffsetCheck.cpp
     src/EQGameScanner.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp
