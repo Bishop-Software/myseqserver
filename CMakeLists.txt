@@ -23,7 +23,9 @@ add_executable(MySEQ.server WIN32
     src/ClientConnection.cpp
     src/Debugger.cpp
     src/OffsetCheck.cpp
+    src/ServerService.cpp
     src/ServerWindow.cpp
+    src/StartupOptions.cpp
     src/Spawn.cpp
     src/Item.cpp
     src/World.cpp
@@ -34,7 +36,7 @@ add_executable(MySEQ.server WIN32
 set_target_properties(MySEQ.server PROPERTIES OUTPUT_NAME server)
 target_compile_definitions(MySEQ.server PRIVATE WIN32 _WINDOWS)
 target_compile_options(MySEQ.server PRIVATE /EHsc /W4 /WX /analyze)
-target_link_libraries(MySEQ.server PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt comctl32)
+target_link_libraries(MySEQ.server PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt comctl32 shell32)
 target_include_directories(MySEQ.server PRIVATE include)
 target_precompile_headers(MySEQ.server PRIVATE include/stdafx.h)
 
@@ -60,6 +62,7 @@ add_custom_command(TARGET MySEQ.server POST_BUILD
 # (0 = all checks passed), so it's CI-runnable as-is.
 add_executable(OffsetScanningTests
     tests/OffsetScanningTests.cpp
+    src/StartupOptions.cpp
     src/OffsetCheck.cpp
     src/EQGameScanner.cpp
     src/NetworkServer.cpp
@@ -73,7 +76,7 @@ add_executable(OffsetScanningTests
 target_compile_definitions(OffsetScanningTests PRIVATE WIN32 _WINDOWS RESOURCES_DIR="${CMAKE_SOURCE_DIR}/resources")
 target_compile_options(OffsetScanningTests PRIVATE /EHsc /W4 /WX /analyze)
 target_include_directories(OffsetScanningTests PRIVATE include)
-target_link_libraries(OffsetScanningTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
+target_link_libraries(OffsetScanningTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt shell32)
 target_precompile_headers(OffsetScanningTests PRIVATE include/stdafx.h)
 
 # --- NetworkServerTests: offline tests for the connection code ---------------

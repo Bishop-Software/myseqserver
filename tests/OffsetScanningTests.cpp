@@ -21,6 +21,7 @@
 #include "IniReader.h"
 #include "NetworkServer.h"
 #include "OffsetCheck.h"
+#include "StartupOptions.h"
 
 #include <algorithm>
 #include <fstream>
@@ -494,6 +495,113 @@ void TestFindPatternsFile()
 	RemoveDirectoryA(folder.c_str());
 }
 
+void TestStartupOptions()
+{
+	typedef StartupOptions::Mode Mode;
+
+	const std::string root = MakeTempFilePath(".startup");
+	StartupFolders folders;
+	folders.exe		= root + "\\exe";
+	folders.current = root + "\\current";
+	folders.appData = root + "\\appdata";
+	for (const std::string& folder : {root, folders.exe, folders.current, folders.appData})
+		CHECK(CreateDirectoryA(folder.c_str(), NULL) != 0);
+
+	const std::string settings	  = folders.appData + "\\MySEQ\\server-config.ini";
+	const std::string oldSettings = folders.exe + "\\config.ini";
+	WriteTextFile(oldSettings, "[Server]\nPort=6009\n");
+
+	// As a service, or with another file, the settings in AppData are not used or created
+	StartupOptions options = readStartupOptions({"-k", "D:\\Some Folder\\server-config.ini"}, folders);
+	CHECK(options.mode == Mode::Service);
+	CHECK(options.offsetsFile == folders.exe + "\\myseqserver.ini");
+	CHECK(options.configFile == "D:\\Some Folder\\server-config.ini");
+	CHECK(options.patternsFile == folders.exe + "\\patterns.ini");
+
+	// Installed by 3.0.3 or older
+	options = readStartupOptions({"-k"}, folders);
+	CHECK(options.mode == Mode::Service);
+	CHECK(options.configFile == oldSettings);
+
+	options = readStartupOptions({"-f", "other.ini"}, folders);
+	CHECK(options.mode == Mode::Server);
+	CHECK(options.offsetsFile == folders.current + "\\other.ini");
+	CHECK(options.configFile == folders.current + "\\config.ini");
+	CHECK(options.patternsFile == folders.current + "\\patterns.ini");
+
+	options = readStartupOptions({"-f", "D:\\Offsets\\other.ini"}, folders);
+	CHECK(options.offsetsFile == "D:\\Offsets\\other.ini");
+	CHECK(options.configFile == folders.current + "\\config.ini");
+	CHECK(options.patternsFile == folders.current + "\\patterns.ini");
+	CHECK(GetFileAttributesA(settings.c_str()) == INVALID_FILE_ATTRIBUTES);
+
+	// The old settings are copied to AppData
+	options = readStartupOptions({}, folders);
+	CHECK(options.mode == Mode::Server);
+	CHECK(options.offsetsFile == folders.exe + "\\myseqserver.ini");
+	CHECK(options.configFile == settings);
+	CHECK(options.patternsFile == folders.exe + "\\patterns.ini");
+	IniReader ini;
+	ini.openConfigFile(settings);
+	CHECK_EQ(ini.readPort(), 6009);
+
+	// -f without a file is a normal start
+	options = readStartupOptions({"-f"}, folders);
+	CHECK(options.mode == Mode::Server);
+	CHECK(options.offsetsFile == folders.exe + "\\myseqserver.ini");
+	CHECK(options.configFile == settings);
+
+	// The service gets the settings of the user who installs it
+	options = readStartupOptions({"-i"}, folders);
+	CHECK(options.mode == Mode::InstallService);
+	CHECK(options.configFile == settings);
+
+	CHECK(readStartupOptions({"-d"}, folders).mode == Mode::RemoveService);
+	CHECK(readStartupOptions({"console"}, folders).mode == Mode::Unknown);
+	CHECK(readStartupOptions({""}, folders).mode == Mode::Unknown);
+
+	folders.appData = "";
+	CHECK(readStartupOptions({}, folders).configFile == oldSettings);
+
+	DeleteFileA(settings.c_str());
+	DeleteFileA(oldSettings.c_str());
+	for (const std::string& folder : {root + "\\appdata\\MySEQ", root + "\\appdata", folders.current, folders.exe, root})
+		CHECK(RemoveDirectoryA(folder.c_str()) != 0);
+}
+
+void TestFindEqGame()
+{
+	const std::string programFiles = MakeTempFilePath(".programs");
+	const std::string current	   = MakeTempFilePath(".current");
+
+	std::vector<std::string> created = {programFiles, current};
+	std::vector<std::string> games	 = {current}; // the ones to look in, last one first
+	for (const char* path : {"\\everquest", "\\soe\\everquest", "\\sony\\everquest", "\\Sony Online Entertainment\\Installed Games\\EverQuest"})
+	{
+		const std::string subPath = path;
+		for (size_t end = subPath.find('\\', 1); end != std::string::npos; end = subPath.find('\\', end + 1))
+			created.push_back(programFiles + subPath.substr(0, end));
+		created.push_back(programFiles + subPath);
+		games.push_back(programFiles + subPath);
+	}
+	for (const std::string& folder : created)
+		CHECK(CreateDirectoryA(folder.c_str(), NULL) != 0);
+
+	// The folders exist, but the game is not in them
+	CHECK(findEqGame(programFiles, current).empty());
+
+	for (const std::string& folder : games)
+	{
+		WriteTextFile(folder + "\\eqgame.exe", "");
+		CHECK(findEqGame(programFiles, current) == folder + "\\eqgame.exe");
+	}
+
+	for (const std::string& folder : games)
+		DeleteFileA((folder + "\\eqgame.exe").c_str());
+	for (size_t i = created.size(); i-- > 0;)
+		CHECK(RemoveDirectoryA(created[i].c_str()) != 0);
+}
+
 const char* const kPrimaryNames[] = {"ZoneAddr", "SpawnHeaderAddr", "CharInfo", "TargetAddr", "ItemsAddr", "WorldAddr"};
 const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type", "SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
 
@@ -891,6 +999,8 @@ int main()
 	TestWritePort();
 	TestPrepareConfigFile();
 	TestFindPatternsFile();
+	TestStartupOptions();
+	TestFindEqGame();
 	TestScansCreateIniFile(scanner);
 	TestScansAfterPatch(scanner);
 	TestOffsetDistances();
