@@ -59,6 +59,8 @@ To scan the new `eqgame.exe`:
 3. The path is filled in if EverQuest is running. If it is empty or wrong, choose **Find EQgame.exe** and select the file in your EverQuest folder.
 4. Choose **Scan Primary**, then **Scan Secondary**.
 
+After the second scan, the Offset Finder reads your character, zone, position and number of spawns with the new offsets, if the game is running with a character in a zone. Compare them with the game: a wrong value means a wrong offset. Values that can't be right are marked.
+
 Each scan saves the offsets that changed to `myseqserver.ini` and loads them right away. It does not change offsets marked `Not Found`: the patch changed the game code around them, so their patterns in `patterns.ini` need an update. Check [Releases](https://github.com/Bishop-Software/myseqserver/releases) for a version with new patterns. The scans do not cover the `[WorldInfo Offsets]` and `[GroundItem Offsets]` sections, which rarely change. The server has built-in values for entries that are not in the file. If only the game time or the ground items are wrong, add the correct values by hand.
 
 ## Command line
