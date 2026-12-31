@@ -85,7 +85,12 @@ private:
 
 	QWORD offsets[OT_max];
 
-	bool quickInfo;
+	// Set when the zone or the game process changes. Cleared once a request for
+	// the spawns has written the zone's addresses and counts to the log.
+	bool logGameData;
+
+	// Whether the log already says that there is no game data to send
+	bool loggedNoData;
 
 	string zoneName;
 

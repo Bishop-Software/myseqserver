@@ -100,8 +100,6 @@ PROCESS_INFORMATION piProcessInfo;
 
 NOTIFYICONDATA g_notifyIconData;
 
-BOOL kill_console = FALSE;
-
 TCHAR szTitle[MAX_LOADSTRING];
 TCHAR szWindowClass[MAX_LOADSTRING]; // the main window class name
 
@@ -120,7 +118,6 @@ INT_PTR CALLBACK ServerDialog(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK OffsetDialog(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK AboutDialog(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK PortDialog(HWND, UINT, WPARAM, LPARAM);
-BOOL WINAPI CtrlHandler(DWORD dwCtrlType);
 
 void DoDebugLoop(void*);
 
@@ -429,6 +426,13 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 		}
 	}
 
+	if (argc > 1 && !services && !otherini)
+	{
+		string usage = "Unknown option: " + arg + "\n\nOptions:\n-f <file>\tUse another file instead of myseqserver.ini\n-i\tInstall the server as a Windows service\n-d\tRemove the service";
+		MessageBox(NULL, usage.c_str(), "MySEQ Server", MB_OK | MB_ICONERROR);
+		return 1;
+	}
+
 	// Initialize global strings
 	LoadString(hInstance, IDS_APP_TITLE, szTitle, MAX_LOADSTRING);
 	LoadString(hInstance, IDC_MYSEQSERVER, szWindowClass, MAX_LOADSTRING);
@@ -438,29 +442,6 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 	if (!InitInstance(hInstance, nCmdShow))
 	{
 		return FALSE;
-	}
-
-	if (argc > 1 && (!console_mode && !services && !otherini))
-	{
-		cout << "   Usage: server console" << endl;
-		cout << "          server -f [IniFileName]" << endl;
-		cout << "          server -i" << endl;
-		cout << "          server -d" << endl
-			 << endl;
-		cout << "      console - run server as a console" << endl
-			 << endl;
-		cout << "      -f   - Load alternate Ini FileName" << endl
-			 << endl;
-		cout << "      -i   - Install server.exe as a service" << endl
-			 << endl;
-		cout << "      -d   - Removed MySEQ server.exe which was installed as service." << endl
-			 << endl;
-
-		ostrstream strm;
-
-		strm << "Warning: Unknown parameters(s) '" << arg << "'" << ends;
-
-		return 0;
 	}
 
 	if (debug_mode)
@@ -497,6 +478,8 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	if (!debug_mode)
 	{
+		netServer.logEvent("Offsets file: " + string(iniFile));
+		netServer.logEvent("Settings file: " + string(configIniFile));
 		netServer.init(&iniReader);
 
 		running		  = netServer.openListenerSocket(false);
@@ -641,7 +624,7 @@ BOOL InitInstance(HINSTANCE hInstance, int)
 
 	// We are running a modeless dialog attached to the parent main window which is hidden.
 	// We use the main window for network communictions
-	if (!console_mode && !debug_mode)
+	if (!debug_mode)
 	{
 		h_MySEQServer = CreateDialog(hInstance, MAKEINTRESOURCE(IDD_SERVERBOX), hWnd, ServerDialog);
 	}
@@ -656,7 +639,7 @@ BOOL InitInstance(HINSTANCE hInstance, int)
 	SetWindowLong(h_MySEQServer, GWL_EXSTYLE, dwNewStyle);
 	SetWindowPos(h_MySEQServer, NULL, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
 
-	if (debug_mode || console_mode)
+	if (debug_mode)
 	{
 		AllocConsole();
 		// Redirect the streams to the console
@@ -726,7 +709,7 @@ BOOL InitInstance(HINSTANCE hInstance, int)
 		SetWindowText(h_MySEQServer, thisfilename);
 	}
 
-	if (debug_mode || console_mode)
+	if (debug_mode)
 	{
 		SendMessage(h_MyConsole, WM_SETICON, ICON_SMALL, (LPARAM)LoadIcon(hInstance, MAKEINTRESOURCE(IDI_MYSEQSERVER)));
 		SendMessage(h_MyConsole, WM_SETICON, ICON_BIG, (LPARAM)LoadIcon(hInstance, MAKEINTRESOURCE(IDI_MYSEQSERVER)));
@@ -1644,8 +1627,6 @@ void ReadArgs(int argc, char* argv[])
 	if (argc > 1)
 
 		arg = argv[1];
-
-	console_mode = (arg == "console");
 
 	services = (arg == "-k");
 
