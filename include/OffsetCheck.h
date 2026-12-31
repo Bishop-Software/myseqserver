@@ -40,3 +40,7 @@ OffsetCheck CheckOffsetDistances(IniReaderInterface* ir_intf);
 // Reads the character, the zone and the number of spawns from the game with the
 // offsets in the ini file, and marks the values that can't be right.
 OffsetCheck CheckLiveValues(MemReaderInterface* mr_intf, IniReaderInterface* ir_intf);
+
+// Finds the running game that was scanned, and checks its values with CheckLiveValues.
+// scannedHash is the ClientHash of the scanned file.
+OffsetCheck CheckRunningGame(MemReaderInterface* mr_intf, IniReaderInterface* ir_intf, const string& scannedHash);

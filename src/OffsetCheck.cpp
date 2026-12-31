@@ -22,6 +22,8 @@
 
 #include "OffsetCheck.h"
 
+#include "EQGameScanner.h"
+
 #include "Spawn.h"
 
 #include <cmath>
@@ -176,5 +178,30 @@ OffsetCheck CheckLiveValues(MemReaderInterface* mr_intf, IniReaderInterface* ir_
 	int spawns		 = CountSpawns(mr_intf, spawn, listOffset ? mr_intf->extractRAWPointer(listOffset) : 0);
 	AddLine(check, "Spawns", spawns < 0 ? "the list does not end" : to_string(spawns), spawns > 0);
 
+	return check;
+}
+
+OffsetCheck CheckRunningGame(MemReaderInterface* mr_intf, IniReaderInterface* ir_intf, const string& scannedHash)
+{
+	OffsetCheck check;
+
+	// With more than one game running, prefer one with a character in a zone
+	bool gameRuns = false;
+	bool found	  = false;
+	for (bool open = mr_intf->openFirstProcess("eqgame"); open && !check.hasCharacter; open = mr_intf->openNextProcess("eqgame"))
+	{
+		gameRuns = true;
+		EQGameScanner exe;
+		exe.setExe(mr_intf->getCurrentExePath().c_str());
+		if (exe.computeClientHash() != scannedHash)
+			continue;
+		found = true;
+		check = CheckLiveValues(mr_intf, ir_intf);
+	}
+
+	if (!gameRuns)
+		check.text = "EverQuest is not running, so the values could not be checked.\r\n";
+	else if (!found)
+		check.text = "The running game is not the EQgame.exe that was scanned, so the values could not be checked.\r\n";
 	return check;
 }

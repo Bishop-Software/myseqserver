@@ -151,6 +151,9 @@ void ServerWindow::onStatus(ServerStatus status)
 		case ServerStatus::Starting:
 			text = "Starting";
 			break;
+		case ServerStatus::PortClosed:
+			text = "Port not open";
+			break;
 		case ServerStatus::Listening:
 			text = "Listening";
 			break;

@@ -42,6 +42,7 @@ NetworkServer::NetworkServer()
 	sockAddrSize   = sizeof(sockAddr);
 	psockAddrIn	   = (sockaddr_in*)&sockAddr;
 	zoneName	   = "StartUp";
+	sockListener   = INVALID_SOCKET;
 	sockClient	   = INVALID_SOCKET;
 	LastProcess	   = 0;
 	change_process = false;
@@ -125,7 +126,9 @@ bool NetworkServer::openListenerSocket(bool service)
 	{
 		cout << "MySEQServer: Failed binding to port: " << port << endl;
 		logEvent("Failed binding to port " + std::to_string(port));
-		events->onError("Failed binding to port", "Failed binding to port: " + std::to_string(port) + "\r\nCheck for a suitable port or currently running MySEQ Server.\r\nExiting.");
+		closesocket(sockListener);
+		sockListener = INVALID_SOCKET;
+		events->onError("Failed binding to port", "Failed binding to port: " + std::to_string(port) + "\r\nCheck for a suitable port or currently running MySEQ Server." + (hasListened ? "" : "\r\nExiting."));
 		return false;
 	}
 
@@ -134,6 +137,8 @@ bool NetworkServer::openListenerSocket(bool service)
 	{
 		if (listen(sockListener, 10) == SOCKET_ERROR)
 		{
+			closesocket(sockListener);
+			sockListener = INVALID_SOCKET;
 			events->onError("Listen request failed", "Error: NetworkServer: Listen request failed.");
 			return false;
 		}
@@ -143,6 +148,8 @@ bool NetworkServer::openListenerSocket(bool service)
 		// Setup the backlog
 		if (listen(sockListener, 10) == SOCKET_ERROR)
 		{
+			closesocket(sockListener);
+			sockListener = INVALID_SOCKET;
 			events->onError("Listen request failed", "Error: NetworkServer: Listen request failed.");
 			return false;
 		}
@@ -238,6 +245,7 @@ bool NetworkServer::openListenerSocket(bool service)
 
 		logEvent("Listening on " + std::string(active_address) + ":" + std::to_string(port));
 	}
+	hasListened = true;
 	return true;
 }
 
@@ -304,8 +312,16 @@ void NetworkServer::closeClientSocket()
 	}
 }
 
+bool NetworkServer::isListening() const
+{
+	return sockListener != INVALID_SOCKET;
+}
+
 void NetworkServer::closeListenerSocket()
 {
+	if (!isListening())
+		return;
+
 	cout << "MySEQServer: Closing listener socket" << endl
 		 << endl;
 	logEvent("Closing listener socket");

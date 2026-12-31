@@ -123,6 +123,7 @@
     <ClInclude Include="include\Debugger.h" />
     <ClInclude Include="include\OffsetCheck.h" />
     <ClInclude Include="include\ServerEvents.h" />
+    <ClInclude Include="include\ServerController.h" />
     <ClInclude Include="include\ServerService.h" />
     <ClInclude Include="include\ServerWindow.h" />
     <ClInclude Include="include\StartupOptions.h" />
@@ -142,6 +143,7 @@
     <ClCompile Include="src\ClientConnection.cpp" />
     <ClCompile Include="src\Debugger.cpp" />
     <ClCompile Include="src\OffsetCheck.cpp" />
+    <ClCompile Include="src\ServerController.cpp" />
     <ClCompile Include="src\ServerService.cpp" />
     <ClCompile Include="src\ServerWindow.cpp" />
     <ClCompile Include="src\StartupOptions.cpp" />
