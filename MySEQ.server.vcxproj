@@ -123,6 +123,9 @@
     <ClInclude Include="include\Debugger.h" />
     <ClInclude Include="include\OffsetCheck.h" />
     <ClInclude Include="include\ServerEvents.h" />
+    <ClInclude Include="include\AboutDialog.h" />
+    <ClInclude Include="include\OffsetFinder.h" />
+    <ClInclude Include="include\PortDialog.h" />
     <ClInclude Include="include\ServerController.h" />
     <ClInclude Include="include\ServerService.h" />
     <ClInclude Include="include\ServerWindow.h" />
@@ -132,7 +135,6 @@
     <ClInclude Include="include\IniReader.h" />
     <ClInclude Include="include\Item.h" />
     <ClInclude Include="include\MemReader.h" />
-    <ClInclude Include="include\MySEQ.server.h" />
     <ClInclude Include="include\NetworkServer.h" />
     <ClInclude Include="include\Resource.h" />
     <ClInclude Include="include\Spawn.h" />
@@ -144,6 +146,9 @@
     <ClCompile Include="src\ClientConnection.cpp" />
     <ClCompile Include="src\Debugger.cpp" />
     <ClCompile Include="src\OffsetCheck.cpp" />
+    <ClCompile Include="src\AboutDialog.cpp" />
+    <ClCompile Include="src\OffsetFinder.cpp" />
+    <ClCompile Include="src\PortDialog.cpp" />
     <ClCompile Include="src\ServerController.cpp" />
     <ClCompile Include="src\ServerService.cpp" />
     <ClCompile Include="src\ServerWindow.cpp" />

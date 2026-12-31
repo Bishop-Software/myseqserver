@@ -17,12 +17,15 @@ add_compile_definitions($<$<CONFIG:Debug>:_DEBUG> $<$<CONFIG:Release>:NDEBUG>)
 # --- MySEQ.server: the GUI/tray application ---------------------------------
 add_executable(MySEQ.server WIN32
     src/MySEQ.server.cpp
+    src/AboutDialog.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp
     src/EQGameScanner.cpp
     src/ClientConnection.cpp
     src/Debugger.cpp
     src/OffsetCheck.cpp
+    src/OffsetFinder.cpp
+    src/PortDialog.cpp
     src/ServerController.cpp
     src/ServerService.cpp
     src/ServerWindow.cpp
