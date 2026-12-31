@@ -20,6 +20,7 @@ add_executable(MySEQ.server WIN32
     src/NetworkServer.cpp
     src/MemReader.cpp
     src/EQGameScanner.cpp
+    src/ClientConnection.cpp
     src/Debugger.cpp
     src/OffsetCheck.cpp
     src/ServerWindow.cpp
@@ -80,6 +81,8 @@ target_precompile_headers(OffsetScanningTests PRIVATE include/stdafx.h)
 # OffsetScanningTests, a console app that exits with 0 if all checks passed.
 add_executable(NetworkServerTests
     tests/NetworkServerTests.cpp
+    src/ClientConnection.cpp
+    src/EQGameScanner.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp
     src/Spawn.cpp

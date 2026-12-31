@@ -142,3 +142,30 @@ void ServerWindow::onItemCount(int items)
 {
 	setText(IDC_TEXT_ITEMS, to_string(items));
 }
+
+void ServerWindow::onStatus(ServerStatus status)
+{
+	const char* text = "";
+	switch (status)
+	{
+		case ServerStatus::Starting:
+			text = "Starting";
+			break;
+		case ServerStatus::Listening:
+			text = "Listening";
+			break;
+		case ServerStatus::Connected:
+			text = "Connected";
+			break;
+		case ServerStatus::NoGame:
+			text = "Connected (no EQ)";
+			break;
+		case ServerStatus::NoOffsets:
+			text = "No offsets";
+			break;
+		case ServerStatus::Stale:
+			text = "Connected (stale)";
+			break;
+	}
+	setText(IDC_TEXT_STATUS, text);
+}
