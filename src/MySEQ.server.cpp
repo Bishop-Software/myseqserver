@@ -22,6 +22,7 @@
 
 #include "MySEQ.server.h"
 #include "OffsetCheck.h"
+#include "ServerWindow.h"
 
 #include <winsvc.h>
 #include "time.h"
@@ -106,6 +107,8 @@ TCHAR szWindowClass[MAX_LOADSTRING]; // the main window class name
 
 int nClients = 0;
 
+ServerWindow serverWindow;
+
 // Result of the last CheckGameBuild
 DWORD checkedPID	  = 0;
 bool gameBuildDiffers = false;
@@ -187,6 +190,15 @@ void WINAPI ServiceMain(DWORD, LPTSTR*)
 
 		// A service will sit here on this step waiting for a client to connect.
 		bRunning = netServer.openListenerSocket(true);
+		if (!bRunning)
+		{
+			// Nobody can see an error message here, so let Windows show that the service stopped
+			m_ServiceStatus.dwWin32ExitCode			  = ERROR_SERVICE_SPECIFIC_ERROR;
+			m_ServiceStatus.dwServiceSpecificExitCode = 1;
+			m_ServiceStatus.dwCurrentState			  = SERVICE_STOPPED;
+			SetServiceStatus(m_ServiceStatusHandle, &m_ServiceStatus);
+			return;
+		}
 
 		netServer.openClientSocket();
 
@@ -474,13 +486,13 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	netServer.hwnd = h_Main;
 
-	if (h_MySEQServer)
-		netServer.h_MySEQServer = h_MySEQServer;
+	serverWindow.setDialog(h_MySEQServer);
+	netServer.setEvents(&serverWindow);
 
 	if (!debug_mode)
 	{
-		netServer.logEvent("Offsets file: " + string(iniFile));
-		netServer.logEvent("Settings file: " + string(configIniFile));
+		serverWindow.onLog("Offsets file: " + string(iniFile));
+		serverWindow.onLog("Settings file: " + string(configIniFile));
 		netServer.init(&iniReader);
 
 		running		  = netServer.openListenerSocket(false);
@@ -496,7 +508,7 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 		if (!netServer.hasOffsets())
 		{
 			cout << "MySEQServer: No offsets in " << iniFile << endl;
-			netServer.logEvent("No offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+			serverWindow.onLog("No offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
 			Restore();
 			// Opens the Offset Finder once the message loop runs
 			if (h_MySEQServer)
@@ -1058,7 +1070,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				}
 				else
 				{
-					netServer.logEvent("Failed to launch debug console.");
+					serverWindow.onLog("Failed to launch debug console.");
 				}
 			}
 			if (LOWORD(wParam) == IDC_BUTTON1)
@@ -1112,13 +1124,13 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				RecheckGameBuild();
 
 				if (!running)
-					netServer.logEvent("Reload: config reloaded, but the listener failed to reopen (check the port)");
+					serverWindow.onLog("Reload: config reloaded, but the listener failed to reopen (check the port)");
 				else if (!portApplied)
-					netServer.logEvent("Reload: offsets reloaded, but the port was not changed");
+					serverWindow.onLog("Reload: offsets reloaded, but the port was not changed");
 				else if (!netServer.hasOffsets())
-					netServer.logEvent("Reload: no offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
+					serverWindow.onLog("Reload: no offsets in " + string(iniFile) + ". Run both Offset Finder scans.");
 				else
-					netServer.logEvent("Reload: offsets and config reloaded successfully");
+					serverWindow.onLog("Reload: offsets and config reloaded successfully");
 			}
 			if (LOWORD(wParam) == IDC_BUTTON3)
 			{
@@ -1301,7 +1313,7 @@ static string ChangePort(UINT newPort)
 		netServer.closeListenerSocket();
 		running = netServer.openListenerSocket(false);
 	}
-	netServer.logEvent("Port " + std::to_string(newPort) + " saved in " + configIniFile + ". Set the same port in the MySEQ client.");
+	serverWindow.onLog("Port " + std::to_string(newPort) + " saved in " + configIniFile + ". Set the same port in the MySEQ client.");
 	return "";
 }
 
@@ -1409,7 +1421,7 @@ static bool ApplyIniFiles()
 	if (!portUsable)
 	{
 		netServer.setPort(oldPort);
-		netServer.logEvent("Port " + std::to_string(newPort) + " can't be used, still using " + std::to_string(oldPort) + ". Another program has it, or Windows reserves it.");
+		serverWindow.onLog("Port " + std::to_string(newPort) + " can't be used, still using " + std::to_string(oldPort) + ". Another program has it, or Windows reserves it.");
 	}
 
 	netServer.closeListenerSocket();
@@ -1447,7 +1459,7 @@ static void CheckGameBuild()
 		return;
 
 	cout << "MySEQServer: The offsets are for another build than " << path << endl;
-	netServer.logEvent("The offsets are for another build than " + path + ". Run both Offset Finder scans.");
+	serverWindow.onLog("The offsets are for another build than " + path + ". Run both Offset Finder scans.");
 	strcpy_s(eqFileName, path.c_str());
 
 	// Ask once for each build, and only after the current message is handled

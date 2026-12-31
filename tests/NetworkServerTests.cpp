@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,7 @@ const UINT kNameOffset	= 0x20;
 const UINT kXOffset		= 0x60;
 const UINT kIdOffset	= 0x70;
 const UINT kLevelOffset = 0x80;
+const UINT kTypeOffset	= 0x81;
 
 // Holds a list of kSpawnCount spawns at addresses 1, 2, 3, ... Each spawn's id is its address.
 class FakeMemReader : public MemReaderInterface
@@ -111,6 +113,8 @@ public:
 		memcpy(buffer + kXOffset, &x, sizeof(x));
 		memcpy(buffer + kIdOffset, &id, sizeof(id));
 		buffer[kLevelOffset] = 7;
+		buffer[kTypeOffset]	 = (char)(id % 4 < 2 ? 1 : id % 4 == 2 ? 0
+																   : 2); // half NPCs, a quarter each players and corpses
 		return true;
 	}
 	DWORD getCurrentPID() override
@@ -438,27 +442,59 @@ void TestNoOffsets()
 	CheckVersionReply();
 }
 
-int CountInLog(HWND log, const char* text)
-{
-	std::string content((size_t)GetWindowTextLengthA(log) + 1, '\0');
-	content.resize((size_t)GetWindowTextA(log, &content[0], (int)content.size()));
+u_short FindFreePort();
 
-	int count = 0;
-	for (size_t at = content.find(text); at != std::string::npos; at = content.find(text, at + 1))
-		count++;
-	return count;
-}
-
-// #67: the window's log shows what only console mode used to print
-void TestGameDataInLog()
+// Keeps everything that the server reports
+class RecordedEvents : public ServerEvents
 {
-	HWND dialog = CreateWindowA("STATIC", "", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
-	HWND log	= CreateWindowA("EDIT", "", WS_CHILD | ES_MULTILINE, 0, 0, 0, 0, dialog, (HMENU)(INT_PTR)IDC_LOG_EDIT, NULL, NULL);
-	CHECK(dialog != NULL && log != NULL);
-	if (!dialog || !log)
-		return;
-	g_server->h_MySEQServer = dialog;
-	g_reader.pid			= 43;
+public:
+	std::vector<std::string> log, errors, listening, characters, counts;
+	std::map<int, QWORD> offsets;
+
+	void onLog(const string& message) override
+	{
+		log.push_back(message);
+	}
+	void onError(const string&, const string& text) override
+	{
+		errors.push_back(text);
+	}
+	void onListening(const string& address, UINT port) override
+	{
+		listening.push_back(address + ":" + std::to_string(port));
+	}
+	void onOffset(int type, QWORD value) override
+	{
+		offsets[type] = value;
+	}
+	void onCharacter(const string& zone, const string& name) override
+	{
+		characters.push_back(zone + "/" + name);
+	}
+	void onSpawnCounts(int npcs, int players, int corpses) override
+	{
+		counts.push_back(std::to_string(npcs) + " npcs, " + std::to_string(players) + " players, " + std::to_string(corpses) + " corpses");
+	}
+	void onItemCount(int items) override
+	{
+		counts.push_back(std::to_string(items) + " items");
+	}
+
+	int logged(const char* text) const
+	{
+		int count = 0;
+		for (const std::string& line : log)
+			count += line.find(text) != std::string::npos;
+		return count;
+	}
+};
+
+// #67: the log shows what only console mode used to print. #97: so do the events.
+void TestGameDataEvents()
+{
+	RecordedEvents events;
+	g_server->setEvents(&events);
+	g_reader.pid = 43;
 
 	{
 		TestClient client;
@@ -467,8 +503,10 @@ void TestGameDataInLog()
 
 		// The zone alone has no counts to show
 		CheckZoneReply(client);
-		CHECK_EQ(CountInLog(log, "Reading game process 43, base address 0x0"), 1);
-		CHECK_EQ(CountInLog(log, "Zone "), 0);
+		CHECK_EQ(events.logged("Reading game process 43, base address 0x0"), 1);
+		CHECK_EQ(events.logged("Zone "), 0);
+		CHECK(events.characters == std::vector<std::string>({"/", "qeynos/"}));
+		CHECK(events.counts.empty());
 
 		// Written once, not for each request
 		for (int i = 0; i < 3; i++)
@@ -476,8 +514,10 @@ void TestGameDataInLog()
 			client.request(everything);
 			CHECK(client.readReply(records));
 		}
-		CHECK_EQ(CountInLog(log, "Zone qeynos: 4000 spawns, 0 items"), 1);
-		CHECK_EQ(CountInLog(log, "Addresses: self none, spawns 0x1, target none, items none, world none"), 1);
+		CHECK_EQ(events.logged("Zone qeynos: 4000 spawns, 0 items"), 1);
+		CHECK_EQ(events.logged("Addresses: self none, spawns 0x1, target none, items none, world none"), 1);
+		CHECK(events.counts == std::vector<std::string>({"2000 npcs, 1000 players, 1000 corpses", "0 items"}));
+		CHECK_EQ(events.characters.size(), 2);
 
 		g_reader.valid = false;
 		for (int i = 0; i < 3; i++)
@@ -485,12 +525,43 @@ void TestGameDataInLog()
 			client.request(everything);
 			CHECK(client.readReply(records));
 		}
-		CHECK_EQ(CountInLog(log, "No game process found"), 1);
+		CHECK_EQ(events.logged("No game process found"), 1);
 		g_reader.valid = true;
 	}
 
-	g_server->h_MySEQServer = NULL;
-	DestroyWindow(dialog);
+	CHECK(events.errors.empty());
+	g_server->setEvents(NULL);
+}
+
+// #97: starting the server needs no window, also when it fails
+void TestStartEvents()
+{
+	RecordedEvents events;
+	static NetworkServer second;
+	second.setEvents(&events);
+	second.hwnd = g_server->hwnd;
+
+	const std::string iniPath = "C:\\no-such-folder\\myseqserver.ini";
+	IniReader noIni;
+	noIni.openFile(iniPath);
+	second.init(&noIni);
+	CHECK_EQ(events.offsets.size(), NetworkServer::OT_max);
+	CHECK_EQ(events.offsets[NetworkServer::OT_spawnlist], 0);
+
+	second.setPort(g_port); // the first server has it
+	CHECK(!second.openListenerSocket());
+	CHECK_EQ(events.errors.size(), 1);
+	CHECK(events.listening.empty());
+	second.closeListenerSocket();
+
+	u_short port = FindFreePort();
+	second.setPort(port);
+	CHECK(second.openListenerSocket());
+	CHECK_EQ(events.errors.size(), 1);
+	CHECK_EQ(events.listening.size(), 1);
+	CHECK(!events.listening.empty() && events.listening[0].find(":" + std::to_string(port)) != std::string::npos);
+	second.closeListenerSocket();
+	second.setEvents(NULL);
 }
 
 u_short FindFreePort()
@@ -539,7 +610,7 @@ bool StartServer()
 		file << "[File Info]\nPatchDate=1/1/2026\n[Port]\nPort=" << g_port << "\n[Memory Offsets]\nSpawnHeaderAddr=" << kSpawnListAddr
 			 << "\nZoneAddr=" << kSpawnListAddr + 8 << "\n[SpawnInfo Offsets]\nNextOffset=" << kNextOffset
 			 << "\nPrevOffset=" << kPrevOffset << "\nNameOffset=" << kNameOffset << "\nXOffset=" << kXOffset
-			 << "\nSpawnIDOffset=" << kIdOffset << "\nLevelOffset=" << kLevelOffset << "\n";
+			 << "\nSpawnIDOffset=" << kIdOffset << "\nLevelOffset=" << kLevelOffset << "\nTypeOffset=" << kTypeOffset << "\n";
 	}
 
 	WNDCLASSA windowClass{};
@@ -547,8 +618,7 @@ bool StartServer()
 	windowClass.lpszClassName = "NetworkServerTests";
 	RegisterClassA(&windowClass);
 
-	g_server->h_MySEQServer = NULL;
-	g_server->hwnd			= CreateWindowA("NetworkServerTests", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+	g_server->hwnd = CreateWindowA("NetworkServerTests", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
 
 	IniReader ini;
 	ini.openFile(iniPath);
@@ -585,7 +655,8 @@ int main()
 	TestSlowClientGetsWholeReplies();
 	TestUnsentReplyIsDroppedOnNewConnection();
 	TestChangePort();
-	TestGameDataInLog();
+	TestGameDataEvents();
+	TestStartEvents();
 	TestNoOffsets(); // last, because it clears the offsets
 
 	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);
