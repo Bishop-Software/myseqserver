@@ -58,10 +58,17 @@ ServerStatus ClientConnection::statusWithoutData() const
 	return server.hasOffsets() ? ServerStatus::NoGame : ServerStatus::NoOffsets;
 }
 
-void ClientConnection::listening()
+void ClientConnection::showNoClient()
 {
-	setStatus(ServerStatus::Listening);
+	setStatus(server.isListening() ? ServerStatus::Listening : ServerStatus::PortClosed);
 	events->onCharacter("", "");
+}
+
+void ClientConnection::listenerChanged()
+{
+	// A connected client stays connected
+	if (currentStatus == ServerStatus::Starting || currentStatus == ServerStatus::PortClosed || currentStatus == ServerStatus::Listening)
+		showNoClient();
 }
 
 void ClientConnection::handleSocketMessage(LPARAM lParam)
@@ -136,7 +143,7 @@ void ClientConnection::write()
 void ClientConnection::disconnect()
 {
 	server.closeClientSocket();
-	listening();
+	showNoClient();
 }
 
 void ClientConnection::checkStale(ULONGLONG now)

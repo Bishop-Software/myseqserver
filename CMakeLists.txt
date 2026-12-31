@@ -23,6 +23,7 @@ add_executable(MySEQ.server WIN32
     src/ClientConnection.cpp
     src/Debugger.cpp
     src/OffsetCheck.cpp
+    src/ServerController.cpp
     src/ServerService.cpp
     src/ServerWindow.cpp
     src/StartupOptions.cpp
@@ -85,6 +86,8 @@ target_precompile_headers(OffsetScanningTests PRIVATE include/stdafx.h)
 add_executable(NetworkServerTests
     tests/NetworkServerTests.cpp
     src/ClientConnection.cpp
+    src/OffsetCheck.cpp
+    src/ServerController.cpp
     src/EQGameScanner.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp

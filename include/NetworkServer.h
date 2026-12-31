@@ -63,6 +63,8 @@ private:
 
 	SOCKET sockListener;
 
+	bool hasListened = false; // at least once
+
 	SOCKET sockClient;
 
 	struct sockaddr sockAddr;
@@ -183,6 +185,8 @@ public:
 	bool openListenerSocket(bool service = false);
 
 	void closeListenerSocket();
+
+	bool isListening() const;
 
 	UINT getPort() const;
 

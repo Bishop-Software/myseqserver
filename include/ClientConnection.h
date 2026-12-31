@@ -40,8 +40,8 @@ public:
 	// Who to tell about changes, or NULL for nobody
 	void setEvents(ServerEvents* newEvents);
 
-	// Call this once the server listens
-	void listening();
+	// Call this when the server has started to listen, or could not
+	void listenerChanged();
 
 	// Handles a message from WSAAsyncSelect
 	void handleSocketMessage(LPARAM lParam);
@@ -62,6 +62,8 @@ private:
 	void read();
 	void write();
 	void disconnect();
+
+	void showNoClient();
 
 	void setStatus(ServerStatus newStatus);
 

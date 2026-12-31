@@ -24,11 +24,12 @@
 enum class ServerStatus
 {
 	Starting,
-	Listening, // no client
-	Connected, // sending game data
-	NoGame,	   // a client is connected, but there is no game to read
-	NoOffsets, // a client is connected, but the offsets are not known
-	Stale,	   // a client is connected, but has gone quiet
+	PortClosed, // the port could not be opened, so no client can connect
+	Listening,	// no client
+	Connected,	// sending game data
+	NoGame,		// a client is connected, but there is no game to read
+	NoOffsets,	// a client is connected, but the offsets are not known
+	Stale,		// a client is connected, but has gone quiet
 };
 
 // What NetworkServer and ClientConnection report while they run. Each function does nothing by

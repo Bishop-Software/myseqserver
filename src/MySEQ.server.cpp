@@ -21,8 +21,8 @@
 #include "stdafx.h"
 
 #include "MySEQ.server.h"
-#include "OffsetCheck.h"
 #include "ClientConnection.h"
+#include "ServerController.h"
 #include "ServerService.h"
 #include "ServerWindow.h"
 #include "StartupOptions.h"
@@ -112,6 +112,8 @@ MainServerWindow serverWindow;
 
 ClientConnection connection(netServer, memReader, iniReader);
 
+ServerController controller(netServer, connection, iniReader, options);
+
 // Forward declarations of functions included in this code module:
 ATOM MyRegisterClass(HINSTANCE hInstance);
 BOOL InitInstance(HINSTANCE, int);
@@ -124,7 +126,6 @@ INT_PTR CALLBACK PortDialog(HWND, UINT, WPARAM, LPARAM);
 void DoDebugLoop(void*);
 
 static void ShowPatch();
-static bool ApplyIniFiles();
 
 // Entry Point for WinMain
 
@@ -216,32 +217,22 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 	// Debug priviledges allow us to peek inside the EQ process.
 	memReader.enableDebugPrivileges();
 
-	iniReader.openFile(options.offsetsFile);
-
-	iniReader.openConfigFile(options.configFile);
-
-	iniReader.openOffsetsFile(options.patternsFile);
+	controller.openIniFiles();
 
 	netServer.hwnd = h_Main;
 
 	serverWindow.setDialog(h_MySEQServer);
 	netServer.setEvents(&serverWindow);
 	connection.setEvents(&serverWindow);
+	controller.setEvents(&serverWindow);
 
 	if (!debug_mode)
 	{
-		serverWindow.onLog("Offsets file: " + options.offsetsFile);
-		serverWindow.onLog("Settings file: " + options.configFile);
-		netServer.init(&iniReader);
-
-		running = netServer.openListenerSocket(false);
-		connection.listening();
+		running = controller.start();
 		ShowPatch();
 
 		if (!netServer.hasOffsets())
 		{
-			cout << "MySEQServer: No offsets in " << options.offsetsFile << endl;
-			serverWindow.onLog("No offsets in " + options.offsetsFile + ". Run both Offset Finder scans.");
 			Restore();
 			// Opens the Offset Finder once the message loop runs
 			if (h_MySEQServer)
@@ -637,6 +628,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 					switch (connection.status())
 					{
 						case ServerStatus::Starting:
+						case ServerStatus::PortClosed:
 							SetTextColor(hdcStatic, RGB(255, 0, 0)); // red
 							break;
 						case ServerStatus::Connected:
@@ -746,21 +738,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			if (LOWORD(wParam) == IDC_BUTTON2)
 			{
 				// reload offsets
-				iniReader.openFile(options.offsetsFile);
-				iniReader.openConfigFile(options.configFile);
-				iniReader.openOffsetsFile(options.patternsFile);
-				bool portApplied = ApplyIniFiles();
-
-				connection.recheckGameBuild();
-
-				if (!running)
-					serverWindow.onLog("Reload: config reloaded, but the listener failed to reopen (check the port)");
-				else if (!portApplied)
-					serverWindow.onLog("Reload: offsets reloaded, but the port was not changed");
-				else if (!netServer.hasOffsets())
-					serverWindow.onLog("Reload: no offsets in " + options.offsetsFile + ". Run both Offset Finder scans.");
-				else
-					serverWindow.onLog("Reload: offsets and config reloaded successfully");
+				controller.reload();
 			}
 			if (LOWORD(wParam) == IDC_BUTTON3)
 			{
@@ -923,30 +901,6 @@ INT_PTR CALLBACK AboutDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPar
 	return (INT_PTR)FALSE;
 }
 
-// Saves the port and starts listening on it. Returns "" or what went wrong, in
-// which case the server keeps using the old port.
-static string ChangePort(UINT newPort)
-{
-	if (newPort < 1 || newPort > 65535)
-		return "Enter a number from 1 to 65535.";
-
-	bool portChanged = newPort != netServer.getPort();
-	if (portChanged && !NetworkServer::isPortAvailable(newPort))
-		return "Port " + std::to_string(newPort) + " can't be used. Another program has it, or Windows reserves it. Choose another one.";
-
-	if (!iniReader.writePort(newPort))
-		return "The port could not be saved in " + options.configFile;
-
-	if (portChanged)
-	{
-		netServer.setPort(newPort);
-		netServer.closeListenerSocket();
-		running = netServer.openListenerSocket(false);
-	}
-	serverWindow.onLog("Port " + std::to_string(newPort) + " saved in " + options.configFile + ". Set the same port in the MySEQ client.");
-	return "";
-}
-
 // Message handler for the dialog behind the Change button next to the port
 INT_PTR CALLBACK PortDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 {
@@ -960,7 +914,7 @@ INT_PTR CALLBACK PortDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 			if (LOWORD(wParam) == IDOK)
 			{
 				// Returns 0 for an empty field
-				string problem = ChangePort(GetDlgItemInt(hDlg, IDC_EDIT_PORT, NULL, FALSE));
+				string problem = controller.changePort(GetDlgItemInt(hDlg, IDC_EDIT_PORT, NULL, FALSE));
 				SetDlgItemText(hDlg, IDC_TEXT_PORTSTATUS, problem.c_str());
 				if (problem.empty())
 					EndDialog(hDlg, IDOK);
@@ -1014,34 +968,10 @@ private:
 	HCURSOR previousCursor;
 };
 
-// Loads the offsets and the port from the ini files that iniReader has open,
-// and reopens the listener. If the port is a new one that can't be used, keeps
-// the old one and returns false.
-static bool ApplyIniFiles()
-{
-	UINT oldPort = netServer.getPort();
-	netServer.init(&iniReader);
-	UINT newPort = netServer.getPort();
-
-	bool portUsable = newPort == oldPort || NetworkServer::isPortAvailable(newPort);
-	if (!portUsable)
-	{
-		netServer.setPort(oldPort);
-		serverWindow.onLog("Port " + std::to_string(newPort) + " can't be used, still using " + std::to_string(oldPort) + ". Another program has it, or Windows reserves it.");
-	}
-
-	netServer.closeListenerSocket();
-	running = netServer.openListenerSocket(false);
-	return portUsable;
-}
-
 // Shows which game build the offsets are for in the server dialog
 static void ShowPatch()
 {
-	string text = netServer.hasOffsets() ? iniReader.GetPatchDisplay() : "None - run the Offset Finder";
-	if (connection.gameBuildDiffers() && netServer.hasOffsets())
-		text += " - not the running build";
-	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, text.c_str());
+	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, controller.patchText().c_str());
 }
 
 void MainServerWindow::onGameBuild(bool differs, const string& path, bool firstTime)
@@ -1057,92 +987,10 @@ void MainServerWindow::onGameBuild(bool differs, const string& path, bool firstT
 		PostMessage(h_MySEQServer, WM_OFFER_SCAN, 0, 0);
 }
 
-// Reads values from the running game with the offsets in the ini file, so that
-// the user can compare them with the game
-static OffsetCheck CheckRunningGame(const string& scannedHash)
+static void ShowScanReport(HWND hDlg, const ScanReport& report)
 {
-	OffsetCheck check;
-	if (!netServer.hasOffsets() || !iniReader.offsetsMatchBuild(scannedHash))
-	{
-		check.text = "Not checked yet. Run the other scan too.\r\n";
-		return check;
-	}
-
-	// With more than one game running, prefer one with a character in a zone
-	MemReader game;
-	bool gameRuns = false;
-	bool found	  = false;
-	for (bool open = game.openFirstProcess("eqgame"); open && !check.hasCharacter; open = game.openNextProcess("eqgame"))
-	{
-		gameRuns = true;
-		EQGameScanner exe;
-		exe.setExe(game.getCurrentExePath().c_str());
-		if (exe.computeClientHash() != scannedHash)
-			continue;
-		found = true;
-		check = CheckLiveValues(&game, &iniReader);
-	}
-
-	if (!gameRuns)
-		check.text = "EverQuest is not running, so the values could not be checked.\r\n";
-	else if (!found)
-		check.text = "The running game is not the EQgame.exe that was scanned, so the values could not be checked.\r\n";
-	return check;
-}
-
-// Shows the results of the scan, below those of the checks. Returns the number of problems.
-static int ShowScanResult(HWND hDlg, const ScanResult& result)
-{
-	OffsetCheck distances = CheckOffsetDistances(&iniReader);
-	OffsetCheck live	  = CheckRunningGame(result.clientHash);
-
-	string text = "[Values in the game]\r\n" + live.text + "\r\n";
-	if (distances.problems > 0)
-		text = "[Warning]\r\n" + distances.text + "\r\n" + text;
-
-	SetDlgItemText(hDlg, IDC_EDIT2, (text + result.text()).c_str());
-
-	return distances.problems + live.problems;
-}
-
-// Both Offset Finder scans write any changed offsets straight to the ini file.
-// If there are any, reload it so the running server picks the new values up.
-// Then show the results, with the outcome in the status line.
-static void FinishOffsetScan(HWND hDlg, const ScanResult& result)
-{
-	if (!result.fileFound)
-	{
-		SetDlgItemText(hDlg, IDC_EDIT2, result.text().c_str());
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Scan failed - see the log above for details.");
-		return;
-	}
-
-	const bool written = result.count(ScannedOffset::State::Written) > 0;
-
-	// The primary scan writes the patch date even if no offset changed
-	iniReader.openFile(options.offsetsFile);
-
-	if (written)
-	{
-		ApplyIniFiles();
-	}
-
-	connection.recheckGameBuild();
-
-	int problems = ShowScanResult(hDlg, result);
-
-	if (!netServer.hasOffsets())
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Offsets are still missing. Run both scans, and check the log above for \"Not Found\".");
-	else if (problems > 0)
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets may be wrong. See the top of the log above for details.");
-	else if (result.count(ScannedOffset::State::NotFound) > 0)
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Some offsets were not found and may be out of date. See the log above for details.");
-	else if (!iniReader.offsetsMatchBuild(iniReader.clientHash))
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Saved. Now run the other scan too, because its offsets are for another game build.");
-	else if (written)
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "Changed offsets written to the ini file and reloaded.");
-	else
-		SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, "No offsets changed - nothing written. See the log above for details.");
+	SetDlgItemText(hDlg, IDC_EDIT2, report.text.c_str());
+	SetDlgItemText(hDlg, IDC_TEXT_OFFSETSTATUS, report.status.c_str());
 }
 
 INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
@@ -1180,7 +1028,7 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 					// click was registered rather than the dialog looking frozen.
 					ScopedScanCursor scanCursor(hDlg);
 					scanner.setExe(eqFileName.c_str());
-					FinishOffsetScan(hDlg, scanner.ScanExecutable(&iniReader, &netServer, true));
+					ShowScanReport(hDlg, controller.finishScan(scanner.ScanExecutable(&iniReader, &netServer, true)));
 					// EndDialog(hDlg, IDOK);
 					break;
 				}
@@ -1188,7 +1036,7 @@ INT_PTR CALLBACK OffsetDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM)
 				{
 					ScopedScanCursor scanCursor(hDlg);
 					scanner.setExe(eqFileName.c_str());
-					FinishOffsetScan(hDlg, scanner.ScanSecondary(&iniReader, true));
+					ShowScanReport(hDlg, controller.finishScan(scanner.ScanSecondary(&iniReader, true)));
 					// EndDialog(hDlg, IDOK);
 					break;
 				}

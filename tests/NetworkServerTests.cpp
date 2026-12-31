@@ -12,6 +12,8 @@
 #include "ClientConnection.h"
 #include "EQGameScanner.h"
 #include "NetworkServer.h"
+#include "OffsetCheck.h"
+#include "ServerController.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -723,6 +725,340 @@ void TestChangePort()
 	CheckZoneReply(client);
 }
 
+// Runs the actions on its own server, and never looks for a real game
+class TestController : public ServerController
+{
+public:
+	using ServerController::ServerController;
+
+	OffsetCheck gameCheck;
+	std::vector<std::string> checkedHashes;
+
+protected:
+	OffsetCheck checkGame(const string& scannedHash) override
+	{
+		checkedHashes.push_back(scannedHash);
+		return gameCheck;
+	}
+};
+
+struct ControllerFixture
+{
+	FakeMemReader reader;
+	NetworkServer server;
+	IniReader ini;
+	ClientConnection connection{server, reader, ini};
+	StartupOptions options;
+	TestController controller{server, connection, ini, options};
+	RecordedEvents events;
+
+	ControllerFixture()
+	{
+		char tempDir[MAX_PATH] = "";
+		char path[MAX_PATH]	   = "";
+		CHECK(GetTempPathA(MAX_PATH, tempDir) && GetTempFileNameA(tempDir, "ctl", 0, path));
+		options.offsetsFile	 = path;
+		options.configFile	 = options.offsetsFile + ".config.ini";
+		options.patternsFile = options.offsetsFile + ".patterns.ini";
+
+		reader.pid	= 0;
+		server.hwnd = g_server->hwnd;
+		server.setEvents(&events);
+		connection.setEvents(&events);
+		controller.setEvents(&events);
+	}
+
+	~ControllerFixture()
+	{
+		server.closeListenerSocket();
+		DeleteFileA(options.offsetsFile.c_str());
+		DeleteFileA(options.configFile.c_str());
+	}
+
+	ControllerFixture(const ControllerFixture&)			   = delete;
+	ControllerFixture& operator=(const ControllerFixture&) = delete;
+
+	void writeOffsets(const std::string& primaryHash, const std::string& secondaryHash, const std::string& spawnInfo = "")
+	{
+		std::ofstream file(options.offsetsFile);
+		file << "[File Info]\nPatchDate=1/1/2026\nClientHash=" << primaryHash << "\nSpawnInfoHash=" << secondaryHash
+			 << "\n[Memory Offsets]\nSpawnHeaderAddr=0x1000\nZoneAddr=0x1008\n[SpawnInfo Offsets]\nNextOffset=8\nPrevOffset=0x10\nNameOffset=0x20\n"
+			 << spawnInfo;
+	}
+
+	void writePort(UINT port)
+	{
+		std::ofstream file(options.configFile);
+		file << "[Server]\nPort=" << port << "\n";
+	}
+
+	bool start()
+	{
+		controller.openIniFiles();
+		return controller.start();
+	}
+};
+
+// Keeps a port from being used, until it is destroyed
+class PortBlocker
+{
+public:
+	explicit PortBlocker(u_short port) :
+		m_socket(socket(AF_INET, SOCK_STREAM, 0))
+	{
+		sockaddr_in address{};
+		address.sin_family		= AF_INET;
+		address.sin_port		= htons(port);
+		address.sin_addr.s_addr = htonl(INADDR_ANY);
+		CHECK_EQ(bind(m_socket, (const sockaddr*)&address, sizeof(address)), 0);
+	}
+	~PortBlocker()
+	{
+		closesocket(m_socket);
+	}
+	PortBlocker(const PortBlocker&)			   = delete;
+	PortBlocker& operator=(const PortBlocker&) = delete;
+
+private:
+	SOCKET m_socket;
+};
+
+// #101: starting, and reading the ini files again
+void TestStartAndReload()
+{
+	ControllerFixture f;
+	const u_short port	   = FindFreePort();
+	const std::string hash = "aa";
+	f.writePort(port);
+	CHECK(f.start());
+	CHECK(f.server.isListening());
+	CHECK_EQ(f.server.getPort(), port);
+	CHECK(f.connection.status() == ServerStatus::Listening);
+	CHECK_EQ(f.events.logged("Run both Offset Finder scans"), 1);
+	CHECK(f.controller.patchText() == "None - run the Offset Finder");
+
+	f.controller.reload();
+	CHECK(f.events.log.back().find("Reload: no offsets in " + f.options.offsetsFile) == 0);
+
+	f.writeOffsets(hash, hash);
+	f.controller.reload();
+	CHECK(f.events.log.back() == "Reload: offsets and config reloaded successfully");
+	CHECK(f.server.hasOffsets());
+	CHECK(f.controller.patchText().find("1/1/2026") != std::string::npos);
+
+	// Another port in the settings file
+	const u_short secondPort = FindFreePort();
+	f.writePort(secondPort);
+	f.controller.reload();
+	CHECK_EQ(f.server.getPort(), secondPort);
+	CHECK(NetworkServer::isPortAvailable(port));
+	CHECK(!NetworkServer::isPortAvailable(secondPort));
+
+	// One that can't be used: the server stays on the port that it has
+	f.writePort(g_port);
+	f.controller.reload();
+	CHECK_EQ(f.server.getPort(), secondPort);
+	CHECK(f.server.isListening());
+	CHECK_EQ(f.events.logged("can't be used, still using"), 1);
+	CHECK(f.events.log.back() == "Reload: offsets reloaded, but the port was not changed");
+	CHECK(f.events.errors.empty());
+}
+
+// #101: the server closed if its port could not be opened again
+void TestPortLost()
+{
+	ControllerFixture f;
+	const u_short port = FindFreePort();
+	f.writePort(port);
+	{
+		PortBlocker other(port);
+		CHECK(!f.start());
+		CHECK(!f.server.isListening());
+		CHECK(f.connection.status() == ServerStatus::PortClosed);
+		CHECK_EQ(f.events.errors.size(), 1);
+		CHECK(f.events.errors.back().find("Exiting.") != std::string::npos);
+	}
+	f.controller.reload();
+	CHECK(f.server.isListening());
+	CHECK(f.connection.status() == ServerStatus::Listening);
+
+	f.server.closeListenerSocket();
+	{
+		PortBlocker other(port);
+		f.controller.reload();
+		CHECK(!f.server.isListening());
+		CHECK(f.connection.status() == ServerStatus::PortClosed);
+		CHECK(f.events.log.back() == "Reload: config reloaded, but the listener failed to reopen (check the port)");
+		CHECK_EQ(f.events.errors.size(), 2);
+		CHECK(f.events.errors.back().find("Exiting.") == std::string::npos);
+
+		CHECK(f.controller.changePort(port).find("can't be used") != std::string::npos);
+	}
+
+	// The same port works once it is free
+	CHECK(f.controller.changePort(port).empty());
+	CHECK(f.server.isListening());
+	CHECK(f.connection.status() == ServerStatus::Listening);
+}
+
+// #72: the Change button next to the port
+void TestChangePortAction()
+{
+	ControllerFixture f;
+	const u_short port = FindFreePort();
+	f.writePort(port);
+	CHECK(f.start());
+
+	CHECK(f.controller.changePort(0) == "Enter a number from 1 to 65535.");
+	CHECK(f.controller.changePort(65536) == "Enter a number from 1 to 65535.");
+	CHECK(f.controller.changePort(g_port).find("can't be used") != std::string::npos);
+	CHECK_EQ(f.server.getPort(), port);
+	CHECK_EQ(f.ini.readPort(), port);
+
+	const u_short newPort = FindFreePort();
+	CHECK(f.controller.changePort(newPort).empty());
+	CHECK_EQ(f.server.getPort(), newPort);
+	CHECK_EQ(f.ini.readPort(), newPort);
+	CHECK(!NetworkServer::isPortAvailable(newPort));
+	CHECK(NetworkServer::isPortAvailable(port));
+	CHECK(f.events.log.back().find("Port " + std::to_string(newPort) + " saved in " + f.options.configFile) == 0);
+
+	// The same port is saved again, but there is no need to open it again
+	size_t opened = f.events.listening.size();
+	CHECK(f.controller.changePort(newPort).empty());
+	CHECK_EQ(f.events.listening.size(), opened);
+
+	// Nothing changes if it can't be saved
+	f.ini.openConfigFile("C:\\no-such-folder\\config.ini");
+	CHECK(f.controller.changePort(port).find("could not be saved") != std::string::npos);
+	CHECK_EQ(f.server.getPort(), newPort);
+}
+
+ScanResult MakeScan(const std::string& hash, ScannedOffset::State state)
+{
+	ScannedOffset offset;
+	offset.name	 = "ZoneAddr";
+	offset.value = 0x1008;
+	offset.state = state;
+
+	ScanResult result;
+	result.fileFound  = true;
+	result.clientHash = hash;
+	result.offsets.push_back(offset);
+	return result;
+}
+
+// #101: what happens after a scan
+void TestFinishScan()
+{
+	using State = ScannedOffset::State;
+	ControllerFixture f;
+	f.writePort(FindFreePort());
+	f.writeOffsets("aa", "aa");
+	CHECK(f.start());
+	f.controller.gameCheck.text = "live values\r\n";
+	const size_t opened			= f.events.listening.size();
+
+	ScanResult missing;
+	ScanReport report = f.controller.finishScan(missing);
+	CHECK(report.text == missing.text());
+	CHECK(report.status.find("Scan failed") == 0);
+	CHECK(f.controller.checkedHashes.empty());
+
+	const ScanResult match = MakeScan("aa", State::Match);
+	report				   = f.controller.finishScan(match);
+	CHECK(report.text == "[Values in the game]\r\nlive values\r\n\r\n" + match.text());
+	CHECK(report.status.find("No offsets changed") == 0);
+	CHECK(f.controller.checkedHashes == std::vector<std::string>({"aa"}));
+	CHECK_EQ(f.events.listening.size(), opened);
+
+	// Only changed offsets are loaded into the server
+	report = f.controller.finishScan(MakeScan("aa", State::Written));
+	CHECK(report.status.find("Changed offsets written") == 0);
+	CHECK_EQ(f.events.listening.size(), opened + 1);
+
+	CHECK(f.controller.finishScan(MakeScan("aa", State::NotFound)).status.find("Some offsets were not found") == 0);
+
+	// After a patch, the values can only be checked once both scans are done
+	f.controller.checkedHashes.clear();
+	f.writeOffsets("bb", "aa");
+	report = f.controller.finishScan(MakeScan("bb", State::Written));
+	CHECK(report.status.find("Saved. Now run the other scan too") == 0);
+	CHECK(report.text.find("Not checked yet. Run the other scan too.") != std::string::npos);
+	CHECK(f.controller.checkedHashes.empty());
+	f.writeOffsets("bb", "bb");
+	report = f.controller.finishScan(MakeScan("bb", State::Written));
+	CHECK(report.status.find("Changed offsets written") == 0);
+	CHECK(f.controller.checkedHashes == std::vector<std::string>({"bb"}));
+
+	// Problems come before anything else
+	f.controller.gameCheck.problems = 1;
+	CHECK(f.controller.finishScan(MakeScan("bb", State::NotFound)).status.find("Some offsets may be wrong") == 0);
+	f.controller.gameCheck.problems = 0;
+	f.writeOffsets("bb", "bb", "PrimaryOffset=0x10f4\nOffhandOffset=0x1110\n");
+	report = f.controller.finishScan(match);
+	CHECK(report.text.find("[Warning]\r\nOffhandOffset is 0x1110") == 0);
+	report = f.controller.finishScan(MakeScan("bb", State::Match));
+	CHECK(report.status.find("Some offsets may be wrong") == 0);
+
+	{
+		std::ofstream file(f.options.offsetsFile);
+		file << "[File Info]\nPatchDate=1/1/2026\nClientHash=bb\n";
+	}
+	CHECK(f.controller.finishScan(MakeScan("bb", State::Written)).status.find("Offsets are still missing") == 0);
+}
+
+// Pretends that several games run
+class SeveralGames : public FakeMemReader
+{
+public:
+	std::vector<std::string> games; // paths
+	size_t opened = 0;
+
+	bool openFirstProcess(const string&, bool) override
+	{
+		opened = 0;
+		return openNextProcess("", false);
+	}
+	bool openNextProcess(const string&, bool) override
+	{
+		if (opened == games.size())
+			return false;
+		exePath = games[opened++];
+		return true;
+	}
+};
+
+// #91: only the game that was scanned is checked
+void TestCheckRunningGame()
+{
+	char tempDir[MAX_PATH];
+	char exePath[MAX_PATH];
+	CHECK(GetTempPathA(MAX_PATH, tempDir) && GetTempFileNameA(tempDir, "exe", 0, exePath));
+	{
+		std::ofstream file(exePath);
+		file << "the scanned build";
+	}
+	EQGameScanner scanner;
+	scanner.setExe(exePath);
+	const std::string hash = scanner.computeClientHash();
+	IniReader noIni;
+	noIni.openFile("C:\\no-such-folder\\myseqserver.ini");
+
+	SeveralGames reader;
+	CHECK(CheckRunningGame(&reader, &noIni, hash).text.find("EverQuest is not running") == 0);
+
+	reader.games = {"C:\\no-such-folder\\eqgame.exe"};
+	CHECK(CheckRunningGame(&reader, &noIni, hash).text.find("The running game is not the EQgame.exe that was scanned") == 0);
+
+	reader.games.push_back(exePath);
+	OffsetCheck check = CheckRunningGame(&reader, &noIni, hash);
+	CHECK_EQ(reader.opened, 2);
+	CHECK(!check.text.empty());
+	CHECK(check.text == CheckLiveValues(&reader, &noIni).text);
+	DeleteFileA(exePath);
+}
+
 bool StartServer(IniReader& ini)
 {
 	g_port = FindFreePort();
@@ -754,7 +1090,7 @@ bool StartServer(IniReader& ini)
 
 	if (g_server->hwnd == NULL || !g_server->openListenerSocket())
 		return false;
-	g_connection->listening();
+	g_connection->listenerChanged();
 	return true;
 }
 
@@ -793,6 +1129,11 @@ int main()
 	TestStatus();
 	TestLostConnection();
 	TestGameBuild(ini);
+	TestStartAndReload();
+	TestPortLost();
+	TestChangePortAction();
+	TestFinishScan();
+	TestCheckRunningGame();
 	TestNoOffsets(); // last, because it clears the offsets
 
 	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);
