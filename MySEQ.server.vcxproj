@@ -119,6 +119,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\Common.h" />
+    <ClInclude Include="include\ClientConnection.h" />
     <ClInclude Include="include\Debugger.h" />
     <ClInclude Include="include\OffsetCheck.h" />
     <ClInclude Include="include\ServerEvents.h" />
@@ -136,6 +137,7 @@
     <ClInclude Include="include\World.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\ClientConnection.cpp" />
     <ClCompile Include="src\Debugger.cpp" />
     <ClCompile Include="src\OffsetCheck.cpp" />
     <ClCompile Include="src\ServerWindow.cpp" />

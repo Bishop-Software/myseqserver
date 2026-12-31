@@ -22,6 +22,7 @@
 
 #include "MySEQ.server.h"
 #include "OffsetCheck.h"
+#include "ClientConnection.h"
 #include "ServerWindow.h"
 
 #include <winsvc.h>
@@ -62,7 +63,6 @@ using namespace std;
 // so the status text/color don't stay on stale green data indefinitely.
 #define IDT_STATUS_HEARTBEAT 1
 #define STATUS_HEARTBEAT_INTERVAL_MS 5000
-#define STATUS_STALE_THRESHOLD_MS 15000
 
 UINT WM_TASKBARCREATED = 0;
 
@@ -107,12 +107,16 @@ TCHAR szWindowClass[MAX_LOADSTRING]; // the main window class name
 
 int nClients = 0;
 
-ServerWindow serverWindow;
+// Also shows whether the offsets are for the game that is running
+class MainServerWindow : public ServerWindow
+{
+public:
+	void onGameBuild(bool differs, const string& path, bool firstTime) override;
+};
 
-// Result of the last CheckGameBuild
-DWORD checkedPID	  = 0;
-bool gameBuildDiffers = false;
-string offeredHash; // the game build that a scan was last offered for
+MainServerWindow serverWindow;
+
+ClientConnection connection(netServer, memReader, iniReader);
 
 // Forward declarations of functions included in this code module:
 ATOM MyRegisterClass(HINSTANCE hInstance);
@@ -127,8 +131,6 @@ void DoDebugLoop(void*);
 
 static void ShowPatch();
 static bool ApplyIniFiles();
-static void CheckGameBuild();
-static void RecheckGameBuild();
 
 // Services Functions
 void WINAPI ServiceMain(DWORD argc, LPTSTR* argv);
@@ -380,8 +382,6 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	// This is trigger for re-creating system tray icon if taskbar is restarted while minimized
 	WM_TASKBARCREATED = RegisterWindowMessageA("TaskbarCreated");
-	server_status	  = 0;
-	check_delay		  = 0;
 	// Read command line parameters
 
 	int argc	= 0;
@@ -488,6 +488,7 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 
 	serverWindow.setDialog(h_MySEQServer);
 	netServer.setEvents(&serverWindow);
+	connection.setEvents(&serverWindow);
 
 	if (!debug_mode)
 	{
@@ -495,15 +496,9 @@ int APIENTRY _tWinMain(_In_ HINSTANCE hInstance,
 		serverWindow.onLog("Settings file: " + string(configIniFile));
 		netServer.init(&iniReader);
 
-		running		  = netServer.openListenerSocket(false);
-		server_status = 1;
-		if (h_MySEQServer)
-		{
-			ShowPatch();
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Listening");
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, "");
-			SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, "");
-		}
+		running = netServer.openListenerSocket(false);
+		connection.listening();
+		ShowPatch();
 
 		if (!netServer.hasOffsets())
 		{
@@ -771,114 +766,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	{
 		// Winsock related message...
 		case 1045:
-			switch (lParam)
-			{
-				case FD_CONNECT: // Connected OK
-					MessageBeep(MB_OK);
-					fprintf(stdout, "New Connection Established.\n");
-					netServer.closeClientSocket();
+			if (WSAGETSELECTEVENT(lParam) == FD_ACCEPT)
+				MessageBeep(MB_OK);
+			else if (WSAGETSELECTEVENT(lParam) == FD_CLOSE)
+				MessageBeep(MB_ICONERROR);
 
-					break;
-
-				case FD_CLOSE: // Lost connection
-					MessageBeep(MB_ICONERROR);
-
-					// Clean up
-					netServer.closeClientSocket();
-					// WSACleanup();
-					server_status = 1;
-					if (h_MySEQServer)
-					{
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Listening");
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, "");
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, "");
-					}
-
-					fprintf(stdout, "Connection to MySEQ Client Lost.\n");
-					break;
-
-				case FD_READ: // Incoming data to receive
-					if (memReader.isValid() && netServer.hasOffsets())
-					{
-						// we have a good eqgame.exe process
-						check_delay	 = 0;
-						lastDataTick = GetTickCount64();
-						if (server_status != 2 && h_MySEQServer)
-							SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Connected");
-						server_status = 2;
-					}
-					else
-					{
-						if (server_status != 1 && h_MySEQServer)
-							SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, netServer.hasOffsets() ? "Connected (no EQ)" : "No offsets");
-						server_status = 1;
-						check_delay	  = (check_delay + 1) % 10;
-						if (check_delay == 2 && !memReader.isValid())
-						{
-							if (!memReader.openFirstProcess("eqgame", false))
-							{
-								if (h_MySEQServer)
-								{
-									SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, _T(""));
-									SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, _T(""));
-								}
-							}
-						}
-					}
-					if (netServer.processReceivedData(&memReader) == true)
-						netServer.closeClientSocket();
-					// The client may have switched to another game process
-					CheckGameBuild();
-					break;
-
-				case FD_WRITE: // Room to send the rest of a reply
-					if (netServer.hasPendingOutput())
-					{
-						if (!netServer.flushPendingOutput())
-							netServer.closeClientSocket();
-						// Once it is all out, pick up a request that arrived in the meantime
-						else if (!netServer.hasPendingOutput() && netServer.processReceivedData(&memReader))
-							netServer.closeClientSocket();
-					}
-					break;
-
-				case FD_ACCEPT: // Incoming Client Connection
-				{
-					MessageBeep(MB_OK);
-					if (memReader.getCurrentPID() == 0)
-						memReader.openFirstProcess("eqgame", false);
-					netServer.closeClientSocket();
-					netServer.openClientSocket();
-					lastDataTick = GetTickCount64();
-					if (memReader.getCurrentPID() == 0 || !netServer.hasOffsets())
-						server_status = 1;
-					else
-						server_status = 2;
-					if (h_MySEQServer)
-					{
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, server_status == 2 ? "Connected" : netServer.hasOffsets() ? "Connected (no EQ)"
-																																 : "No offsets");
-						check_delay = 0;
-					}
-					CheckGameBuild();
-				}
-				break;
-
-				case 658833440: // Connection crashed
-				{
-					netServer.closeClientSocket();
-					server_status = 1;
-					if (h_MySEQServer)
-					{
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_STATUS, "Listening");
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_ZONE, "");
-						SetDlgItemText(h_MySEQServer, IDC_TEXT_NAME, "");
-					}
-
-					fprintf(stdout, "Connection to MySEQ Client Lost.\n");
-				}
-				break;
-			}
+			connection.handleSocketMessage(lParam);
 			break;
 		case WM_CREATE:
 			// create the tray icon context menu
@@ -971,13 +864,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			return (INT_PTR)TRUE;
 		case WM_TIMER:
 			if (wParam == IDT_STATUS_HEARTBEAT)
-			{
-				if (server_status == 2 && (GetTickCount64() - lastDataTick) > STATUS_STALE_THRESHOLD_MS)
-				{
-					server_status = 3;
-					SetDlgItemText(hDlg, IDC_TEXT_STATUS, "Connected (stale)");
-				}
-			}
+				connection.checkStale(GetTickCount64());
 			break;
 		case WM_DESTROY:
 			KillTimer(hDlg, IDT_STATUS_HEARTBEAT);
@@ -1006,18 +893,23 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 			switch (GetDlgCtrlID((HWND)lParam))
 			{
 				case IDC_TEXT_PATCH:
-					SetTextColor(hdcStatic, gameBuildDiffers ? RGB(200, 90, 0) : GetSysColor(COLOR_MENUTEXT));
+					SetTextColor(hdcStatic, connection.gameBuildDiffers() ? RGB(200, 90, 0) : GetSysColor(COLOR_MENUTEXT));
 					break;
 				case IDC_TEXT_STATUS:
-					if (server_status == 0) // Starting Up - Red
-						SetTextColor(hdcStatic, RGB(255, 0, 0));
-					else if (server_status == 1) // Listening - Blue
-												 // or Connected and no eqgame.exe found
-						SetTextColor(hdcStatic, RGB(0, 0, 255));
-					else if (server_status == 3) // Connected but gone quiet - Orange
-						SetTextColor(hdcStatic, RGB(255, 140, 0));
-					else // connected with EQGame - Green
-						SetTextColor(hdcStatic, RGB(0, 255, 0));
+					switch (connection.status())
+					{
+						case ServerStatus::Starting:
+							SetTextColor(hdcStatic, RGB(255, 0, 0)); // red
+							break;
+						case ServerStatus::Connected:
+							SetTextColor(hdcStatic, RGB(0, 255, 0)); // green
+							break;
+						case ServerStatus::Stale:
+							SetTextColor(hdcStatic, RGB(255, 140, 0)); // orange
+							break;
+						default:
+							SetTextColor(hdcStatic, RGB(0, 0, 255)); // blue
+					}
 					break;
 				default:
 					SetTextColor(hdcStatic, GetSysColor(COLOR_MENUTEXT));
@@ -1121,7 +1013,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 				iniReader.openOffsetsFile(patternsIniFile);
 				bool portApplied = ApplyIniFiles();
 
-				RecheckGameBuild();
+				connection.recheckGameBuild();
 
 				if (!running)
 					serverWindow.onLog("Reload: config reloaded, but the listener failed to reopen (check the port)");
@@ -1167,7 +1059,7 @@ INT_PTR CALLBACK ServerDialog(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPa
 
 		case WM_OFFER_SCAN:
 			// Not while another dialog is open, which may be the Offset Finder
-			if (gameBuildDiffers && IsWindowEnabled(hDlg))
+			if (connection.gameBuildDiffers() && IsWindowEnabled(hDlg))
 			{
 				Restore();
 				if (MessageBox(hDlg, "The offsets are for another build of EverQuest than the one that is running. The client may show wrong data or none.\n\nOpen the Offset Finder to scan the game for new offsets?", "MySEQ Server", MB_YESNO | MB_ICONWARNING) == IDYES)
@@ -1433,50 +1325,22 @@ static bool ApplyIniFiles()
 static void ShowPatch()
 {
 	string text = netServer.hasOffsets() ? iniReader.GetPatchDisplay() : "None - run the Offset Finder";
-	if (gameBuildDiffers && netServer.hasOffsets())
+	if (connection.gameBuildDiffers() && netServer.hasOffsets())
 		text += " - not the running build";
 	SetDlgItemText(h_MySEQServer, IDC_TEXT_PATCH, text.c_str());
 }
 
-// Compares the attached game with the one that the offsets were scanned from,
-// once for each process. If they differ, says so and offers a scan. Keeps
-// serving data, because a small patch may not have moved the offsets.
-static void CheckGameBuild()
+void MainServerWindow::onGameBuild(bool differs, const string& path, bool firstTime)
 {
-	DWORD pid = memReader.getCurrentPID();
-	if (pid == 0 || pid == checkedPID || !netServer.hasOffsets())
-		return;
-	checkedPID = pid;
-
-	string path = memReader.getCurrentExePath();
-	EQGameScanner game;
-	game.setExe(path.c_str());
-	string hash = game.computeClientHash();
-
-	gameBuildDiffers = !iniReader.offsetsMatchBuild(hash);
 	ShowPatch();
-	if (!gameBuildDiffers)
+	if (!differs)
 		return;
 
-	cout << "MySEQServer: The offsets are for another build than " << path << endl;
-	serverWindow.onLog("The offsets are for another build than " + path + ". Run both Offset Finder scans.");
 	strcpy_s(eqFileName, path.c_str());
 
 	// Ask once for each build, and only after the current message is handled
-	if (h_MySEQServer && hash != offeredHash)
-	{
-		offeredHash = hash;
+	if (h_MySEQServer && firstTime)
 		PostMessage(h_MySEQServer, WM_OFFER_SCAN, 0, 0);
-	}
-}
-
-// For when the offsets have changed. Also updates the patch in the window.
-static void RecheckGameBuild()
-{
-	checkedPID		 = 0;
-	gameBuildDiffers = false;
-	ShowPatch();
-	CheckGameBuild();
 }
 
 // Reads values from the running game with the offsets in the ini file, so that
@@ -1549,7 +1413,7 @@ static void FinishOffsetScan(HWND hDlg, const ScanResult& result)
 		ApplyIniFiles();
 	}
 
-	RecheckGameBuild();
+	connection.recheckGameBuild();
 
 	int problems = ShowScanResult(hDlg, result);
 

@@ -9,6 +9,8 @@
  */
 #include "stdafx.h"
 
+#include "ClientConnection.h"
+#include "EQGameScanner.h"
 #include "NetworkServer.h"
 
 #include <cstddef>
@@ -70,6 +72,8 @@ public:
 	int memoryReads = 0;
 	bool valid		= true;
 	DWORD pid		= 42;
+	std::string exePath;
+	int searches = 0; // for a game process
 
 	bool isValid() override
 	{
@@ -77,7 +81,8 @@ public:
 	}
 	bool openFirstProcess(const string&, bool) override
 	{
-		return true;
+		searches++;
+		return valid;
 	}
 	bool openNextProcess(const string&, bool) override
 	{
@@ -121,6 +126,10 @@ public:
 	{
 		return pid;
 	}
+	string getCurrentExePath() const override
+	{
+		return exePath;
+	}
 	QWORD getCurrentBaseAddress() override
 	{
 		return 0;
@@ -144,42 +153,20 @@ public:
 };
 
 FakeMemReader g_reader;
-NetworkServer* g_server = nullptr;
-u_short g_port			= 0;
-int g_reads				= 0; // FD_READ messages handled
-int g_closes			= 0; // FD_CLOSE messages handled
+NetworkServer* g_server		   = nullptr;
+ClientConnection* g_connection = nullptr;
+u_short g_port				   = 0;
+int g_reads					   = 0; // FD_READ messages handled
+int g_closes				   = 0; // FD_CLOSE messages handled
 
-// Handles the socket events the same way WndProc in MySEQ.server.cpp does
 LRESULT CALLBACK TestWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
 	if (message != kSocketMessage)
 		return DefWindowProc(hWnd, message, wParam, lParam);
 
-	switch (WSAGETSELECTEVENT(lParam))
-	{
-		case FD_ACCEPT:
-			g_server->closeClientSocket();
-			g_server->openClientSocket();
-			break;
-		case FD_READ:
-			g_reads++;
-			if (g_server->processReceivedData(&g_reader))
-				g_server->closeClientSocket();
-			break;
-		case FD_WRITE:
-			if (g_server->hasPendingOutput())
-			{
-				if (!g_server->flushPendingOutput())
-					g_server->closeClientSocket();
-				else if (!g_server->hasPendingOutput() && g_server->processReceivedData(&g_reader))
-					g_server->closeClientSocket();
-			}
-			break;
-		case FD_CLOSE:
-			g_closes++;
-			g_server->closeClientSocket();
-			break;
-	}
+	g_reads += WSAGETSELECTEVENT(lParam) == FD_READ;
+	g_closes += WSAGETSELECTEVENT(lParam) == FD_CLOSE;
+	g_connection->handleSocketMessage(lParam);
 	return 0;
 }
 
@@ -228,6 +215,15 @@ public:
 	~TestClient()
 	{
 		closesocket(m_socket);
+	}
+
+	// Drops the connection the way a crash does, instead of closing it
+	void reset()
+	{
+		linger now = {1, 0};
+		setsockopt(m_socket, SOL_SOCKET, SO_LINGER, (const char*)&now, sizeof(now));
+		closesocket(m_socket);
+		m_socket = INVALID_SOCKET;
 	}
 
 	TestClient(const TestClient&)			 = delete;
@@ -449,6 +445,8 @@ class RecordedEvents : public ServerEvents
 {
 public:
 	std::vector<std::string> log, errors, listening, characters, counts;
+	std::vector<std::string> builds;
+	std::vector<ServerStatus> statuses;
 	std::map<int, QWORD> offsets;
 
 	void onLog(const string& message) override
@@ -475,6 +473,14 @@ public:
 	{
 		counts.push_back(std::to_string(npcs) + " npcs, " + std::to_string(players) + " players, " + std::to_string(corpses) + " corpses");
 	}
+	void onStatus(ServerStatus status) override
+	{
+		statuses.push_back(status);
+	}
+	void onGameBuild(bool differs, const string& path, bool firstTime) override
+	{
+		builds.push_back(std::string(differs ? "differs " : "same ") + path + (firstTime ? " first" : ""));
+	}
 	void onItemCount(int items) override
 	{
 		counts.push_back(std::to_string(items) + " items");
@@ -489,11 +495,20 @@ public:
 	}
 };
 
+// Starts to record once the client of the last test is gone
+void Record(RecordedEvents* events)
+{
+	CHECK(WaitUntil([]
+		{ return g_connection->status() == ServerStatus::Listening; }));
+	g_server->setEvents(events);
+	g_connection->setEvents(events);
+}
+
 // #67: the log shows what only console mode used to print. #97: so do the events.
 void TestGameDataEvents()
 {
 	RecordedEvents events;
-	g_server->setEvents(&events);
+	Record(&events);
 	g_reader.pid = 43;
 
 	{
@@ -530,7 +545,120 @@ void TestGameDataEvents()
 	}
 
 	CHECK(events.errors.empty());
-	g_server->setEvents(NULL);
+	Record(NULL);
+}
+
+// #97: the status of the connection
+void TestStatus()
+{
+	using S			  = ServerStatus;
+	const int request = NetworkServer::IPT_zone;
+	std::vector<netBuffer_t> records;
+	RecordedEvents events;
+	Record(&events);
+
+	{
+		TestClient client;
+		CheckZoneReply(client);
+		CHECK(g_connection->status() == S::Connected);
+
+		// Only a client that sends nothing for a while is stale, and it can come back
+		g_connection->checkStale(GetTickCount64());
+		CHECK(g_connection->status() == S::Connected);
+		g_connection->checkStale(GetTickCount64() + ClientConnection::kStaleAfterMs + 1000);
+		CHECK(g_connection->status() == S::Stale);
+		client.request(request);
+		CHECK(client.readReply(records));
+		CHECK(g_connection->status() == S::Connected);
+
+		// Without a game, the server looks for one at some of the requests
+		g_reader.valid	  = false;
+		g_reader.searches = 0;
+		for (int i = 0; i < 10; i++)
+		{
+			client.request(request);
+			CHECK(client.readReply(records));
+		}
+		CHECK(g_connection->status() == S::NoGame);
+		CHECK_EQ(g_reader.searches, 1);
+		g_reader.valid = true;
+	}
+	CHECK(WaitUntil([]
+		{ return g_connection->status() == S::Listening; }));
+	CHECK(events.statuses == std::vector<S>({S::Connected, S::Stale, S::Connected, S::NoGame, S::Listening}));
+	CHECK(events.characters.back() == "/");
+	Record(NULL);
+}
+
+// A lost connection comes with one of several error codes. Only WSAECONNABORTED used to be handled.
+void TestLostConnection()
+{
+	RecordedEvents events;
+	Record(&events);
+
+	TestClient client;
+	CheckZoneReply(client);
+	client.reset();
+	CHECK(WaitUntil([]
+		{ return g_connection->status() == ServerStatus::Listening; }));
+	CHECK_EQ(events.logged("Closing client socket"), 1);
+
+	// Every error code means that the connection is gone
+	for (int error : {WSAECONNABORTED, WSAECONNRESET, WSAENETDOWN})
+	{
+		TestClient next;
+		CheckZoneReply(next);
+		g_connection->handleSocketMessage(WSAMAKESELECTREPLY(FD_CLOSE, error));
+		CHECK(g_connection->status() == ServerStatus::Listening);
+	}
+	Record(NULL);
+}
+
+// #76: the offsets are compared with the game once for each process
+void TestGameBuild(IniReader& ini)
+{
+	char tempDir[MAX_PATH];
+	char exePath[MAX_PATH];
+	CHECK(GetTempPathA(MAX_PATH, tempDir) && GetTempFileNameA(tempDir, "exe", 0, exePath));
+	{
+		std::ofstream file(exePath);
+		file << "another build";
+	}
+	g_reader.exePath = exePath;
+	ini.clientHash = ini.spawnInfoHash = "7efd594b1a02a596f31e5d598690b384dd3e3ddd";
+
+	RecordedEvents events;
+	Record(&events);
+	const std::string differs = std::string("differs ") + exePath;
+	{
+		TestClient client;
+		g_reader.pid = 50;
+		CheckZoneReply(client);
+		client.request(NetworkServer::IPT_zone | NetworkServer::IPT_self);
+		std::vector<netBuffer_t> records;
+		CHECK(client.readReply(records));
+		CHECK(events.builds == std::vector<std::string>({differs + " first"}));
+		CHECK(g_connection->gameBuildDiffers());
+		CHECK_EQ(events.logged("The offsets are for another build"), 1);
+
+		// Another process of the same build
+		g_reader.pid = 51;
+		client.request(NetworkServer::IPT_self);
+		CHECK(client.readReply(records));
+		CHECK(events.builds.back() == differs);
+
+		// After a scan of this build
+		EQGameScanner scanner;
+		scanner.setExe(exePath);
+		ini.clientHash = ini.spawnInfoHash = scanner.computeClientHash();
+		events.builds.clear();
+		g_connection->recheckGameBuild();
+		CHECK(events.builds == std::vector<std::string>({"same ", std::string("same ") + exePath}));
+		CHECK(!g_connection->gameBuildDiffers());
+	}
+	Record(NULL);
+	g_reader.exePath = "";
+	DeleteFileA(exePath);
 }
 
 // #97: starting the server needs no window, also when it fails
@@ -595,7 +723,7 @@ void TestChangePort()
 	CheckZoneReply(client);
 }
 
-bool StartServer()
+bool StartServer(IniReader& ini)
 {
 	g_port = FindFreePort();
 	if (g_port == 0)
@@ -620,12 +748,14 @@ bool StartServer()
 
 	g_server->hwnd = CreateWindowA("NetworkServerTests", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
 
-	IniReader ini;
 	ini.openFile(iniPath);
 	g_server->init(&ini);
 	DeleteFileA(iniPath);
 
-	return g_server->hwnd != NULL && g_server->openListenerSocket();
+	if (g_server->hwnd == NULL || !g_server->openListenerSocket())
+		return false;
+	g_connection->listening();
+	return true;
 }
 
 } // namespace
@@ -643,7 +773,10 @@ int main()
 
 	static NetworkServer server;
 	g_server = &server;
-	if (!StartServer())
+	static IniReader ini;
+	static ClientConnection connection(server, g_reader, ini);
+	g_connection = &connection;
+	if (!StartServer(ini))
 	{
 		printf("FAIL: could not start the server\n");
 		return 1;
@@ -657,6 +790,9 @@ int main()
 	TestChangePort();
 	TestGameDataEvents();
 	TestStartEvents();
+	TestStatus();
+	TestLostConnection();
+	TestGameBuild(ini);
 	TestNoOffsets(); // last, because it clears the offsets
 
 	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);

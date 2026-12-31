@@ -21,7 +21,17 @@
 
 #include "Common.h"
 
-// What NetworkServer reports while it runs. Each function does nothing by
+enum class ServerStatus
+{
+	Starting,
+	Listening, // no client
+	Connected, // sending game data
+	NoGame,	   // a client is connected, but there is no game to read
+	NoOffsets, // a client is connected, but the offsets are not known
+	Stale,	   // a client is connected, but has gone quiet
+};
+
+// What NetworkServer and ClientConnection report while they run. Each function does nothing by
 // default, so an implementation only needs the ones that it uses.
 class ServerEvents
 {
@@ -59,6 +69,16 @@ public:
 	}
 
 	virtual void onItemCount(int /*items*/)
+	{
+	}
+
+	virtual void onStatus(ServerStatus /*status*/)
+	{
+	}
+
+	// The offsets were compared with a game. If they are for another build, path is
+	// that game, and firstTime is false if the same build was already reported.
+	virtual void onGameBuild(bool /*differs*/, const string& /*path*/, bool /*firstTime*/)
 	{
 	}
 };

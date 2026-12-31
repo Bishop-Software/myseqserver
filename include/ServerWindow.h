@@ -44,6 +44,8 @@ public:
 
 	void onItemCount(int items) override;
 
+	void onStatus(ServerStatus status) override;
+
 private:
 	void setText(int control, const string& text);
 
