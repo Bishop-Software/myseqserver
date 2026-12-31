@@ -22,19 +22,6 @@
 #include "EQGameScanner.h"
 #include "minwindef.h"
 
-/*
- * Offset Value Storage
- *
- * Holds the resolved CharInfo pointer for the duration of a ScanSecondary
- * pass, used as a confidence signal only (see ScanSecondary) - the
- * SpawnInfo* patterns themselves are already fully concrete byte
- * signatures and don't need it as an input.
- */
-namespace EQPrimaryOffsets
-{
-QWORD CharInfo = 0x0;
-}; // namespace EQPrimaryOffsets
-
 namespace
 {
 // The six [Memory Offsets] entries: absolute pointers resolved via
@@ -108,11 +95,6 @@ bool EQGameScanner::readExecutable(std::vector<BYTE>& data) const
 
 	data.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 	return !data.empty();
-}
-
-int EQGameScanner::notFoundCount() const
-{
-	return notFound;
 }
 
 std::string EQGameScanner::computeClientHash() const
@@ -495,62 +477,131 @@ bool EQGameScanner::compareData(PBYTE data, PBYTE byteMask, PCHAR charMask)
 	return (*charMask) == NULL;
 }
 
-// A matching offset may still be stored in a different spelling (e.g. a
-// hand-entered "0x140ECAE64"); rewrite it in the scanner's canonical
-// lowercase form so the ini stays consistent. The value is unchanged, so
-// no reload is needed.
-void EQGameScanner::normalizeHexEntry(IniReaderInterface* ir_intf, const char* section, const char* key, QWORD value)
+int ScanResult::count(ScannedOffset::State state) const
 {
-	std::stringstream strm;
-	strm << "0x" << std::hex << value;
-	if (ir_intf->readStringEntry(section, key) != strm.str())
-		ir_intf->writeStringEntry(section, key, strm.str());
+	return (int)std::count_if(offsets.begin(), offsets.end(), [state](const ScannedOffset& offset)
+		{ return offset.state == state; });
 }
 
-bool EQGameScanner::ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out)
+string ScanResult::text() const
 {
-	if (!executableExists())
+	if (!fileFound)
+		return "Error: Could not locate the specified executable file.";
+
+	std::ostringstream report;
+	if (primary)
 	{
-		SetDlgItemText(hDlg, IDC_EDIT2, "Error: Could not locate the specified executable file.");
-		return false;
+		if (!patchDate.empty())
+			report << "[File Info]\r\nPatchDate=" << patchDate << "\r\nClientHash=" << clientHash << "\r\nBuildString=" << buildString << "\r\n\r\n";
+		report << "[Memory Offsets]\r\n";
 	}
-	bool reload = false;
-	notFound	= 0;
-
-	std::ostringstream outputStream;
-
-	WIN32_FILE_ATTRIBUTE_DATA FileData = {};
-	if (GetFileAttributesEx(executablePath.c_str(), GetFileExInfoStandard, &FileData))
+	else
 	{
-		TCHAR szFileDate[255];
-		FILETIME ftLastMod = FileData.ftLastWriteTime;
-		SYSTEMTIME st;
-		FileTimeToSystemTime(&ftLastMod, &st);
-		GetDateFormat(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, szFileDate, 255);
-		string clientHash  = computeClientHash();
-		string buildString = findBuildString();
-		if (write_out)
+		if (!patchDate.empty())
+			report << fileName << " Modified=" << patchDate << "\r\n";
+		report << "\r\n[SpawnInfo Offsets]\r\n";
+	}
+
+	for (const ScannedOffset& offset : offsets)
+	{
+		report << offset.name << "=0x" << std::hex << offset.value;
+		switch (offset.state)
 		{
-			ir_intf->writeStringEntry("File Info", "PatchDate", szFileDate);
-			if (!clientHash.empty())
-			{
-				// Ini files from before 3.1.0 have one hash for both scans. Keep it for the
-				// spawn offsets, which stay as they are until the secondary scan.
-				string oldHash = ir_intf->readStringEntry("File Info", "ClientHash");
-				if (!oldHash.empty() && ir_intf->readStringEntry("File Info", "SpawnInfoHash").empty())
-					ir_intf->writeStringEntry("File Info", "SpawnInfoHash", oldHash);
-				ir_intf->writeStringEntry("File Info", "ClientHash", clientHash);
-			}
-			if (!buildString.empty())
-				ir_intf->writeStringEntry("File Info", "BuildString", buildString);
+			case ScannedOffset::State::NotFound:
+				report << " #Not Found\r\n";
+				break;
+			case ScannedOffset::State::Match:
+				report << " # Match\r\n";
+				break;
+			case ScannedOffset::State::Differs:
+				report << " # Does not match ini file.\r\n";
+				break;
+			case ScannedOffset::State::Written:
+				report << " # Written to ini file\r\n";
+				break;
+			case ScannedOffset::State::WriteFailed:
+				report << " # Found - Write failed\r\n";
+				break;
 		}
-		outputStream << "[File Info]\r\n";
-		outputStream << "PatchDate=" << szFileDate << "\r\n";
-		outputStream << "ClientHash=" << clientHash << "\r\n";
-		outputStream << "BuildString=" << buildString << "\r\n\r\n";
 	}
+	return report.str();
+}
 
-	outputStream << "[Memory Offsets]" << "\r\n";
+void EQGameScanner::readFileInfo(ScanResult& result) const
+{
+	result.fileFound = true;
+	result.fileName	 = executablePath.substr(executablePath.find_last_of("\\/") + 1);
+
+	WIN32_FILE_ATTRIBUTE_DATA fileData = {};
+	if (GetFileAttributesEx(executablePath.c_str(), GetFileExInfoStandard, &fileData))
+	{
+		TCHAR date[255] = {};
+		SYSTEMTIME modified;
+		FileTimeToSystemTime(&fileData.ftLastWriteTime, &modified);
+		GetDateFormat(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &modified, NULL, date, 255);
+		result.patchDate = date;
+	}
+	result.clientHash = computeClientHash();
+}
+
+// Adds one offset to the result. With write_out, also makes sure that the ini
+// file has it, as lowercase hex.
+void EQGameScanner::recordOffset(ScanResult& result, IniReaderInterface* ir_intf, const char* section, const char* key, const char* name, QWORD value, QWORD currentValue, bool write_out)
+{
+	ScannedOffset offset;
+	offset.name	 = name;
+	offset.value = value;
+
+	std::stringstream strm;
+	strm << "0x" << std::hex << value;
+
+	if (value == 0)
+	{
+		offset.state = ScannedOffset::State::NotFound;
+	}
+	else if (value == currentValue)
+	{
+		// The same value can be written in another way, e.g. with uppercase
+		// digits. No reload is needed for that.
+		offset.state = ScannedOffset::State::Match;
+		if (write_out && ir_intf->readStringEntry(section, key) != strm.str())
+			ir_intf->writeStringEntry(section, key, strm.str());
+	}
+	else if (!write_out)
+	{
+		offset.state = ScannedOffset::State::Differs;
+	}
+	else
+	{
+		offset.state = ir_intf->writeStringEntry(section, key, strm.str()) ? ScannedOffset::State::Written : ScannedOffset::State::WriteFailed;
+	}
+	result.offsets.push_back(offset);
+}
+
+ScanResult EQGameScanner::ScanExecutable(IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out)
+{
+	ScanResult result;
+	if (!executableExists())
+		return result;
+
+	readFileInfo(result);
+	result.buildString = findBuildString();
+
+	if (write_out && !result.patchDate.empty())
+	{
+		ir_intf->writeStringEntry("File Info", "PatchDate", result.patchDate);
+		if (!result.clientHash.empty())
+		{
+			// Ini files from before 3.1.0 have one hash for both scans. Keep it for the
+			// spawn offsets, which stay as they are until the secondary scan.
+			string oldHash = ir_intf->readStringEntry("File Info", "ClientHash");
+			if (!oldHash.empty() && ir_intf->readStringEntry("File Info", "SpawnInfoHash").empty())
+				ir_intf->writeStringEntry("File Info", "SpawnInfoHash", oldHash);
+			ir_intf->writeStringEntry("File Info", "ClientHash", result.clientHash);
+		}
+		if (!result.buildString.empty())
+			ir_intf->writeStringEntry("File Info", "BuildString", result.buildString);
+	}
 
 	for (const auto& entry : kPrimaryOffsets)
 	{
@@ -559,88 +610,19 @@ bool EQGameScanner::ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, Netwo
 		string mymask	 = ir_intf->readStringEntry(entry.iniSection, "Mask", true);
 
 		QWORD matchAddr = findEQAbsolutePointer(mystart, scanBlockSize(mystart), (PBYTE)mypattern.c_str(), (PCHAR)mymask.c_str());
-
-		outputStream << entry.iniSection << "=0x" << std::hex << matchAddr;
-
-		if (matchAddr == NULL)
-		{
-			outputStream << " #Not Found\r\n";
-			notFound++;
-			continue;
-		}
-
-		if (matchAddr == net_intf->current_offset((int)entry.offsetType))
-		{
-			if (write_out)
-				normalizeHexEntry(ir_intf, "Memory Offsets", entry.iniSection, matchAddr);
-			outputStream << " # Match\r\n";
-			continue;
-		}
-
-		if (!write_out)
-		{
-			outputStream << " # Does not match ini file.\r\n";
-			continue;
-		}
-
-		std::stringstream strm;
-		strm << "0x" << std::hex << matchAddr;
-		if (ir_intf->writeStringEntry("Memory Offsets", entry.iniSection, strm.str().c_str()))
-		{
-			reload = true;
-			outputStream << " # Written to ini file\r\n";
-		}
-		else
-		{
-			outputStream << " # Found - Write failed\r\n";
-		}
+		recordOffset(result, ir_intf, "Memory Offsets", entry.iniSection, entry.iniSection, matchAddr, net_intf->current_offset((int)entry.offsetType), write_out);
 	}
-
-	SetDlgItemText(hDlg, IDC_EDIT2, outputStream.str().c_str());
-
-	return reload;
+	return result;
 }
 
-bool EQGameScanner::ScanSecondary(HWND hDlg, IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out)
+ScanResult EQGameScanner::ScanSecondary(IniReaderInterface* ir_intf, bool write_out)
 {
+	ScanResult result;
+	result.primary = false;
 	if (!executableExists())
-	{
-		SetDlgItemText(hDlg, IDC_EDIT2, "Error: Could not locate the specified executable file.");
-		return false;
-	}
-	bool reload = false;
-	notFound	= 0;
+		return result;
 
-	std::ostringstream findResults;
-	std::ostringstream outputStream;
-
-	WIN32_FILE_ATTRIBUTE_DATA FileData = {};
-	if (GetFileAttributesEx(executablePath.c_str(), GetFileExInfoStandard, &FileData))
-	{
-		TCHAR szFileDate[255];
-		FILETIME ftLastMod = FileData.ftLastWriteTime;
-		SYSTEMTIME st;
-		FileTimeToSystemTime(&ftLastMod, &st);
-		GetDateFormat(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, szFileDate, 255);
-		string::size_type index = executablePath.find_last_of("\\/");
-		string myfilename		= executablePath.substr(index + 1, executablePath.size()).c_str();
-		findResults << myfilename.c_str() << " Modified=" << szFileDate << "\r\n";
-	}
-
-	// Resolve CharInfo for this scan; a live pattern match is preferred,
-	// falling back to whatever the ini currently has.
-	EQPrimaryOffsets::CharInfo = net_intf->current_offset((int)NetworkServer::OT_self);
-	{
-		QWORD mystart	 = (QWORD)ir_intf->readIntegerEntry("CharInfo", "Start", true);
-		string mypattern = ir_intf->readEscapeStrings("CharInfo", "Pattern");
-		string mymask	 = ir_intf->readStringEntry("CharInfo", "Mask", true);
-
-		QWORD matchAddr = findEQAbsolutePointer(mystart, scanBlockSize(mystart), (PBYTE)mypattern.c_str(), (PCHAR)mymask.c_str());
-		if (matchAddr != NULL)
-			EQPrimaryOffsets::CharInfo = matchAddr;
-	}
-
-	outputStream << "[SpawnInfo Offsets]" << "\r\n";
+	readFileInfo(result);
 
 	for (const auto& entry : kSpawnInfoOffsets)
 	{
@@ -648,54 +630,12 @@ bool EQGameScanner::ScanSecondary(HWND hDlg, IniReaderInterface* ir_intf, Networ
 		string mypattern = ir_intf->readEscapeStrings(entry.iniSection, "Pattern");
 		string mymask	 = ir_intf->readStringEntry(entry.iniSection, "Mask", true);
 
-		QWORD matchAddr = findEQPointerOffset(mystart, scanBlockSize(mystart), (PBYTE)mypattern.c_str(), (PCHAR)mymask.c_str());
-
-		outputStream << entry.iniSection << "=0x" << std::hex << matchAddr;
-
-		if (matchAddr == NULL)
-		{
-			outputStream << " #Not Found\r\n";
-			notFound++;
-			continue;
-		}
-
+		QWORD matchAddr	   = findEQPointerOffset(mystart, scanBlockSize(mystart), (PBYTE)mypattern.c_str(), (PCHAR)mymask.c_str());
 		QWORD currentValue = (QWORD)ir_intf->readIntegerEntry("SpawnInfo Offsets", entry.displayName);
-
-		if (matchAddr == currentValue)
-		{
-			if (write_out)
-				normalizeHexEntry(ir_intf, "SpawnInfo Offsets", entry.displayName, matchAddr);
-			outputStream << " # Match\r\n";
-			continue;
-		}
-
-		if (!write_out)
-		{
-			outputStream << " # Does not match ini file.\r\n";
-			continue;
-		}
-
-		std::stringstream strm;
-		strm << "0x" << std::hex << matchAddr;
-		if (ir_intf->writeStringEntry("SpawnInfo Offsets", entry.displayName, strm.str().c_str()))
-		{
-			reload = true;
-			outputStream << " # Written to ini file\r\n";
-		}
-		else
-		{
-			outputStream << " # Found - Write failed\r\n";
-		}
+		recordOffset(result, ir_intf, "SpawnInfo Offsets", entry.displayName, entry.iniSection, matchAddr, currentValue, write_out);
 	}
 
-	string clientHash = computeClientHash();
-	if (write_out && !clientHash.empty())
-		ir_intf->writeStringEntry("File Info", "SpawnInfoHash", clientHash);
-
-	findResults << "\r\n";
-
-	std::string v = findResults.str() + outputStream.str();
-	SetDlgItemText(hDlg, IDC_EDIT2, v.c_str());
-
-	return reload;
+	if (write_out && !result.clientHash.empty())
+		ir_intf->writeStringEntry("File Info", "SpawnInfoHash", result.clientHash);
+	return result;
 }

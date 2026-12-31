@@ -22,6 +22,7 @@
 #include "NetworkServer.h"
 #include "OffsetCheck.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -545,18 +546,38 @@ void TestScansCreateIniFile(EQGameScanner& scanner)
 	scanner.setExe((TCHAR*)exePath.c_str());
 
 	// One scan is not enough
-	CHECK(scanner.ScanExecutable(NULL, &ini, &server, true));
+	using State = ScannedOffset::State;
+
+	// Without write_out, the ini file stays as it is
+	CHECK_EQ(scanner.ScanExecutable(&ini, &server).count(State::Differs), 6);
+	CHECK(ini.readStringEntry("Memory Offsets", "ZoneAddr").empty());
+
+	ScanResult primary = scanner.ScanExecutable(&ini, &server, true);
+	CHECK(primary.fileFound);
+	CHECK_EQ(primary.count(State::Written), 6);
+	CHECK(primary.clientHash == scanner.computeClientHash());
+	CHECK(primary.text().find("[File Info]\r\nPatchDate=" + primary.patchDate + "\r\nClientHash=" + primary.clientHash + "\r\nBuildString=\r\n\r\n[Memory Offsets]\r\nZoneAddr=0x") == 0);
 	ini.openFile(iniPath);
 	server.init(&ini);
 	CHECK(!ini.GetPatchDate().empty());
 	CHECK(!server.hasOffsets());
-	CHECK_EQ(scanner.notFoundCount(), 0);
 
-	CHECK(scanner.ScanSecondary(NULL, &ini, &server, true));
+	ScanResult secondary = scanner.ScanSecondary(&ini, true);
+	CHECK_EQ(secondary.count(State::Written), 18);
+	CHECK(secondary.text().find(secondary.fileName + " Modified=" + secondary.patchDate + "\r\n\r\n[SpawnInfo Offsets]\r\nSpawnInfoNextOffset=0x8 # Written to ini file\r\n") == 0);
 	ini.openFile(iniPath);
 	server.init(&ini);
 	CHECK(server.hasOffsets());
-	CHECK_EQ(scanner.notFoundCount(), 0);
+
+	// The second time there is nothing to change, apart from how a value is written
+	std::string zoneAddr = ini.readStringEntry("Memory Offsets", "ZoneAddr");
+	std::string upper	 = zoneAddr;
+	std::transform(upper.begin() + 2, upper.end(), upper.begin() + 2, [](unsigned char c)
+		{ return (char)toupper(c); });
+	ini.writeStringEntry("Memory Offsets", "ZoneAddr", upper);
+	CHECK_EQ(scanner.ScanExecutable(&ini, &server, true).count(State::Match), 6);
+	CHECK(ini.readStringEntry("Memory Offsets", "ZoneAddr") == zoneAddr);
+	CHECK_EQ(scanner.ScanSecondary(&ini, true).count(State::Match), 18);
 	CHECK(ini.offsetsMatchBuild(scanner.computeClientHash()));
 
 	for (const char* name : kPrimaryNames)
@@ -604,16 +625,16 @@ void TestScansAfterPatch(EQGameScanner& scanner)
 	// twice, to check that it does not take over the hash of the second one.
 	for (int i = 0; i < 2; i++)
 	{
-		scanner.ScanExecutable(NULL, &ini, &server, true);
-		CHECK_EQ(scanner.notFoundCount(), 6);
+		CHECK_EQ(scanner.ScanExecutable(&ini, &server, true).count(ScannedOffset::State::NotFound), 6);
 		ini.openFile(iniPath);
 		CHECK(ini.clientHash == newHash);
 		CHECK(ini.spawnInfoHash == oldHash);
 		CHECK(!ini.offsetsMatchBuild(newHash));
 	}
 
-	scanner.ScanSecondary(NULL, &ini, &server, true);
-	CHECK_EQ(scanner.notFoundCount(), 18);
+	ScanResult notFound = scanner.ScanSecondary(&ini, true);
+	CHECK_EQ(notFound.count(ScannedOffset::State::NotFound), 18);
+	CHECK(notFound.text().find("SpawnInfoNextOffset=0x0 #Not Found\r\n") != std::string::npos);
 	ini.openFile(iniPath);
 	CHECK(ini.offsetsMatchBuild(newHash));
 	CHECK(!ini.offsetsMatchBuild(oldHash));
@@ -838,6 +859,11 @@ void TestComputeClientHash_MissingFileReturnsEmpty(EQGameScanner& scanner)
 {
 	scanner.setExe((TCHAR*)MakeTempFilePath(".missing").c_str());
 	CHECK(scanner.computeClientHash().empty());
+
+	IniReader ini;
+	ScanResult result = scanner.ScanSecondary(&ini, true);
+	CHECK(!result.fileFound);
+	CHECK(result.text().find("Error: Could not locate") == 0);
 }
 
 } // namespace
