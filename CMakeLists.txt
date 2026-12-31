@@ -90,3 +90,22 @@ target_compile_options(NetworkServerTests PRIVATE /EHsc /W4 /WX /analyze)
 target_include_directories(NetworkServerTests PRIVATE include)
 target_link_libraries(NetworkServerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
 target_precompile_headers(NetworkServerTests PRIVATE include/stdafx.h)
+
+# --- DebuggerTests: offline tests for the debug console ----------------------
+# Types commands into the real Debugger with a fake memory reader, and checks
+# what it prints. Exits with 0 if all checks passed.
+add_executable(DebuggerTests
+    tests/DebuggerTests.cpp
+    src/Debugger.cpp
+    src/MemReader.cpp
+    src/Spawn.cpp
+    src/Item.cpp
+    src/World.cpp
+    src/IniReader.cpp
+    src/stdafx.cpp
+)
+target_compile_definitions(DebuggerTests PRIVATE WIN32 _WINDOWS)
+target_compile_options(DebuggerTests PRIVATE /EHsc /W4 /WX /analyze)
+target_include_directories(DebuggerTests PRIVATE include)
+target_link_libraries(DebuggerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
+target_precompile_headers(DebuggerTests PRIVATE include/stdafx.h)

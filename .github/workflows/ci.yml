@@ -39,6 +39,10 @@ jobs:
         timeout-minutes: 2
         run: .\${{ env.BUILD_DIR }}\NetworkServerTests.exe
 
+      - name: Run debug console tests
+        timeout-minutes: 2
+        run: .\${{ env.BUILD_DIR }}\DebuggerTests.exe
+
       # Only the Release exe is what actually ships (see the package job) -
       # no need to upload the Debug build too.
       - name: Upload Release build artifact
