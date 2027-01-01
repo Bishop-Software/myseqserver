@@ -31,6 +31,7 @@ add_executable(MySEQ.server WIN32
     src/ServerWindow.cpp
     src/StartupOptions.cpp
     src/Theme.cpp
+    src/UpdateCheck.cpp
     src/Spawn.cpp
     src/Item.cpp
     src/World.cpp
@@ -41,7 +42,7 @@ add_executable(MySEQ.server WIN32
 set_target_properties(MySEQ.server PROPERTIES OUTPUT_NAME server)
 target_compile_definitions(MySEQ.server PRIVATE WIN32 _WINDOWS)
 target_compile_options(MySEQ.server PRIVATE /EHsc /W4 /WX /analyze)
-target_link_libraries(MySEQ.server PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt comctl32 shell32)
+target_link_libraries(MySEQ.server PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt comctl32 shell32 winhttp version)
 target_include_directories(MySEQ.server PRIVATE include)
 target_precompile_headers(MySEQ.server PRIVATE include/stdafx.h)
 
@@ -101,6 +102,7 @@ add_executable(NetworkServerTests
     src/ClientConnection.cpp
     src/OffsetCheck.cpp
     src/ServerController.cpp
+    src/UpdateCheck.cpp
     src/EQGameScanner.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp
@@ -113,7 +115,7 @@ add_executable(NetworkServerTests
 target_compile_definitions(NetworkServerTests PRIVATE WIN32 _WINDOWS)
 target_compile_options(NetworkServerTests PRIVATE /EHsc /W4 /WX /analyze)
 target_include_directories(NetworkServerTests PRIVATE include)
-target_link_libraries(NetworkServerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
+target_link_libraries(NetworkServerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt winhttp version)
 target_precompile_headers(NetworkServerTests PRIVATE include/stdafx.h)
 
 # --- DebuggerTests: offline tests for the debug console ----------------------

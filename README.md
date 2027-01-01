@@ -28,7 +28,7 @@ Closing the window only hides it: the server keeps running in the notification a
 | File | Contents |
 | --- | --- |
 | `myseqserver.ini` | The memory offsets for your build of the EverQuest client. The Offset Finder creates this file. |
-| `server-config.ini` | Your settings: the port, the color theme, and whether the server starts minimized. This file is in `%APPDATA%\MySEQ`. |
+| `server-config.ini` | Your settings: the port, the color theme, whether the server starts minimized, and whether it looks for new versions. This file is in `%APPDATA%\MySEQ`. |
 | `patterns.ini` | The byte patterns that the Offset Finder searches for |
 
 If `myseqserver.ini` is missing or has no offsets, the server opens the Offset Finder when it starts. Until both scans are done, the client gets no game data.
@@ -43,6 +43,8 @@ Port=5556
 ```
 
 To change the colors of the windows, choose **Tools > Color Theme**: **Light**, **Dark** or **Same as Windows**. The change is immediate, and the client stays connected. The setting is `Theme` under `[Server]`, with the value `Light`, `Dark` or `Windows`. If high contrast is on in Windows, the server uses those colors instead.
+
+When the server starts, it asks GitHub for the latest release. If that is newer, the menu shows **Version x.y.z is available**, with a link to the download page. Nothing is downloaded or installed, and nothing about you or your settings is sent. To turn this off, choose **Tools > Look for New Version at Startup**, or set `CheckForUpdates=0` under `[Server]`. The Windows service does not look for new versions.
 
 Extracting a new version over the old one replaces `patterns.ini`, but keeps your `myseqserver.ini`. `patterns.ini` was called `offsets.ini` up to 3.1.0, so you can delete an old `offsets.ini`. Your settings are in another folder, so they are not affected.
 

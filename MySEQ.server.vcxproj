@@ -72,7 +72,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>wsock32.lib;iphlpapi.lib;bcrypt.lib;comctl32.lib;dwmapi.lib;uxtheme.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>wsock32.lib;iphlpapi.lib;bcrypt.lib;comctl32.lib;dwmapi.lib;uxtheme.lib;winhttp.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OptimizeReferences>false</OptimizeReferences>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <LinkTimeCodeGeneration>
@@ -101,7 +101,7 @@
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>wsock32.lib;iphlpapi.lib;bcrypt.lib;comctl32.lib;dwmapi.lib;uxtheme.lib;ws2_32.lib;psapi.lib;kernel32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>wsock32.lib;iphlpapi.lib;bcrypt.lib;comctl32.lib;dwmapi.lib;uxtheme.lib;winhttp.lib;version.lib;ws2_32.lib;psapi.lib;kernel32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
       <OutputFile>$(OutDir)server.exe</OutputFile>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
@@ -131,6 +131,7 @@
     <ClInclude Include="include\ServerWindow.h" />
     <ClInclude Include="include\StartupOptions.h" />
     <ClInclude Include="include\Theme.h" />
+    <ClInclude Include="include\UpdateCheck.h" />
     <ClInclude Include="include\EQGameScanner.h" />
     <ClInclude Include="include\IniReader.h" />
     <ClInclude Include="include\Item.h" />
@@ -154,6 +155,7 @@
     <ClCompile Include="src\ServerWindow.cpp" />
     <ClCompile Include="src\StartupOptions.cpp" />
     <ClCompile Include="src\Theme.cpp" />
+    <ClCompile Include="src\UpdateCheck.cpp" />
     <ClCompile Include="third_party\darkmodelib\src\Darkmodelib.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <LanguageStandard>stdcpp20</LanguageStandard>

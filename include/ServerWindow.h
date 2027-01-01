@@ -26,6 +26,7 @@
 #include "ServerController.h"
 #include "ServerEvents.h"
 #include "StartupOptions.h"
+#include "UpdateCheck.h"
 
 #include <ShellAPI.h>
 
@@ -89,6 +90,11 @@ private:
 	void editOffsets();
 	void openDebugConsole();
 
+	// Asks in the background, and adds the new version to the menu if there is one
+	void lookForNewVersion();
+	void showNewVersion(const UpdateResult& result);
+	void openReleasePage();
+
 	void minimize();
 	void restore();
 	void createTrayIcon();
@@ -110,6 +116,8 @@ private:
 	HMENU trayMenu			= NULL;
 	NOTIFYICONDATA trayIcon = {};
 	UINT taskbarCreated		= 0; // sent when the taskbar restarts, which removes the tray icon
+
+	string newVersion; // empty if there is none, or not known yet
 
 	HANDLE notepad = NULL; // the one that Edit Offsets opened
 

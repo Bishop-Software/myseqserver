@@ -110,6 +110,11 @@ public:
 
 	bool writeTheme(ColorTheme theme);
 
+	// Whether to look for a new version at startup. Yes if it is not set.
+	bool readCheckForUpdates() const;
+
+	bool writeCheckForUpdates(bool check);
+
 	string GetPatchDate();
 
 	string patchDate;
