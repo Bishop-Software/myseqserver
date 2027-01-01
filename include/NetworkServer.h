@@ -30,9 +30,9 @@
 
 #include "World.h"
 
-#include <winsock2.h>
+#include "ServerEvents.h"
 
-#include "resource.h"
+#include <winsock2.h>
 
 class NetworkServerInterface
 
@@ -63,6 +63,8 @@ private:
 
 	SOCKET sockListener;
 
+	bool hasListened = false; // at least once
+
 	SOCKET sockClient;
 
 	struct sockaddr sockAddr;
@@ -85,7 +87,12 @@ private:
 
 	QWORD offsets[OT_max];
 
-	bool quickInfo;
+	// Set when the zone or the game process changes. Cleared once a request for
+	// the spawns has written the zone's addresses and counts to the log.
+	bool logGameData;
+
+	// Whether the log already says that there is no game data to send
+	bool loggedNoData;
 
 	string zoneName;
 
@@ -97,10 +104,11 @@ private:
 
 	World worldParser;
 
-	// Backing text for the log pane (IDC_LOG_EDIT). Kept in memory and pushed
-	// via SetWindowText on each update rather than incremental EM_REPLACESEL
-	// inserts, which showed repaint/ghosting glitches on a plain EDIT control.
-	string logBuffer;
+	ServerEvents noEvents;
+
+	ServerEvents* events = &noEvents;
+
+	void logEvent(const string& message);
 
 	// Sends the packed net buffer to the client. Returns false if the connection failed.
 	bool sendReply();
@@ -162,17 +170,23 @@ public:
 	// wrong, and describe the change in docs/protocol.md
 	static constexpr UINT kProtocolVersion = 1;
 
+	// The window that gets the socket messages. It does not have to be visible.
 	HWND hwnd;
-	HWND h_MySEQServer;
+
 	NetworkServer();
 
 	~NetworkServer(void);
+
+	// Who to tell about changes, or NULL for nobody. Has to outlive this object or the next call.
+	void setEvents(ServerEvents* newEvents);
 
 	void listIPAddresses();
 
 	bool openListenerSocket(bool service = false);
 
 	void closeListenerSocket();
+
+	bool isListening() const;
 
 	UINT getPort() const;
 
@@ -210,10 +224,4 @@ public:
 	string getCharName(MemReaderInterface* mr_intf);
 
 	QWORD current_offset(int type) override;
-
-	// Appends a timestamped line to the main dialog's log pane (IDC_LOG_EDIT),
-	// trimming the oldest lines once it grows past a couple hundred so the
-	// edit control's text length stays bounded. No-op if the dialog hasn't
-	// been created yet (h_MySEQServer is null).
-	void logEvent(const string& message);
 };

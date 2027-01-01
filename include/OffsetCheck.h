@@ -1,4 +1,3 @@
-
 /*==============================================================================
 
 	Copyright (C) 2006-2013  All developers at http://sourceforge.net/projects/seq
@@ -21,54 +20,27 @@
 
 #pragma once
 
-#include "resource.h"
-
 #include "Common.h"
 
 #include "IniReader.h"
 
 #include "MemReader.h"
 
-#include "NetworkServer.h"
+struct OffsetCheck
+{
+	string text;			   // lines to show, each ending in \r\n
+	int problems	  = 0;	   // how many values are wrong or suspicious
+	bool hasCharacter = false; // whether CheckLiveValues found a character to read
+};
 
-#include "EQGameScanner.h"
+// Compares the spawn offsets that have been the same distance apart in every
+// known game build. The text is empty if they still are.
+OffsetCheck CheckOffsetDistances(IniReaderInterface* ir_intf);
 
-#include "Debugger.h"
+// Reads the character, the zone and the number of spawns from the game with the
+// offsets in the ini file, and marks the values that can't be right.
+OffsetCheck CheckLiveValues(MemReaderInterface* mr_intf, IniReaderInterface* ir_intf);
 
-using namespace std;
-
-bool debug_mode;
-bool console_mode;
-bool services;
-
-bool otherini;
-
-IniReader iniReader;
-
-char iniFile[_MAX_PATH + 1];
-char configIniFile[_MAX_PATH + 1];
-char patternsIniFile[_MAX_PATH + 1];
-
-int server_status;
-int check_delay;
-
-// Tick count (GetTickCount64) of the last FD_READ that found a valid
-// eqgame.exe attach, i.e. the last time server_status actually had fresh
-// data behind it. Used by the status heartbeat timer to detect a client
-// that's connected but has gone quiet.
-ULONGLONG lastDataTick;
-
-void ReadArgs(int argc, char* argv[]);
-
-Debugger debugger;
-
-MemReader memReader;
-
-NetworkServer netServer;
-
-EQGameScanner scanner;
-
-void Minimize();
-void Restore();
-void InitNotifyIconData();
-void ToggleStartMinimized();
+// Finds the running game that was scanned, and checks its values with CheckLiveValues.
+// scannedHash is the ClientHash of the scanned file.
+OffsetCheck CheckRunningGame(MemReaderInterface* mr_intf, IniReaderInterface* ir_intf, const string& scannedHash);

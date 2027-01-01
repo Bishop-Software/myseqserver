@@ -60,6 +60,12 @@ public:
 	virtual BYTE extractBYTE(QWORD offset) = 0;
 
 	virtual UINT extractUINT(QWORD offset) = 0;
+
+	// The path of the game's executable, or "" if it is not known
+	virtual string getCurrentExePath() const
+	{
+		return "";
+	}
 };
 
 class MemReader : public MemReaderInterface
@@ -119,7 +125,7 @@ public:
 	HANDLE getCurrentHandle() override;
 
 	// Full path of the attached process's exe, or "" if there is none
-	string getCurrentExePath() const;
+	string getCurrentExePath() const override;
 
 	float extractFloat(QWORD offset) override;
 

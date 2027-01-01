@@ -59,6 +59,13 @@ string findPatternsFile(const string& folder);
 // server has built-in values for them. An entry in myseqserver.ini, even 0, goes first.
 QWORD readOffsetEntry(IniReaderInterface* ir_intf, const string& section, const string& entry, QWORD defaultValue);
 
+enum class ColorTheme
+{
+	Light,
+	Dark,
+	Windows, // the same as Windows
+};
+
 class IniReader : public IniReaderInterface
 
 {
@@ -97,6 +104,16 @@ public:
 
 	// Saves the port in the config file, and creates the file if needed
 	bool writePort(UINT port);
+
+	// The colors of the windows, from the settings file. Light if it is not set.
+	ColorTheme readTheme() const;
+
+	bool writeTheme(ColorTheme theme);
+
+	// Whether to look for a new version at startup. Yes if it is not set.
+	bool readCheckForUpdates() const;
+
+	bool writeCheckForUpdates(bool check);
 
 	string GetPatchDate();
 

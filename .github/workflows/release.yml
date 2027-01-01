@@ -70,6 +70,10 @@ jobs:
         timeout-minutes: 2
         run: .\cmake-build-release\NetworkServerTests.exe
 
+      - name: Run debug console tests
+        timeout-minutes: 2
+        run: .\cmake-build-release\DebuggerTests.exe
+
       - name: Upload Release build artifact
         uses: actions/upload-artifact@v4
         with:

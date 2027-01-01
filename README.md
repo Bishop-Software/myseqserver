@@ -28,7 +28,7 @@ Closing the window only hides it: the server keeps running in the notification a
 | File | Contents |
 | --- | --- |
 | `myseqserver.ini` | The memory offsets for your build of the EverQuest client. The Offset Finder creates this file. |
-| `server-config.ini` | Your settings: the port, and whether the server starts minimized. This file is in `%APPDATA%\MySEQ`. |
+| `server-config.ini` | Your settings: the port, the color theme, whether the server starts minimized, and whether it looks for new versions. This file is in `%APPDATA%\MySEQ`. |
 | `patterns.ini` | The byte patterns that the Offset Finder searches for |
 
 If `myseqserver.ini` is missing or has no offsets, the server opens the Offset Finder when it starts. Until both scans are done, the client gets no game data.
@@ -41,6 +41,10 @@ To change the port, choose **Change** next to it in the server window. The serve
 [Server]
 Port=5556
 ```
+
+To change the colors of the windows, choose **Tools > Color Theme**: **Light**, **Dark** or **Same as Windows**. The change is immediate, and the client stays connected. The setting is `Theme` under `[Server]`, with the value `Light`, `Dark` or `Windows`. If high contrast is on in Windows, the server uses those colors instead.
+
+When the server starts, it asks GitHub for the latest release. If that is newer, the menu shows **Version x.y.z is available**, with a link to the download page. Nothing is downloaded or installed, and nothing about you or your settings is sent. To turn this off, choose **Tools > Look for New Version at Startup**, or set `CheckForUpdates=0` under `[Server]`. The Windows service does not look for new versions.
 
 Extracting a new version over the old one replaces `patterns.ini`, but keeps your `myseqserver.ini`. `patterns.ini` was called `offsets.ini` up to 3.1.0, so you can delete an old `offsets.ini`. Your settings are in another folder, so they are not affected.
 
@@ -58,6 +62,8 @@ To scan the new `eqgame.exe`:
 2. Choose **Offset Finder** in the server window.
 3. The path is filled in if EverQuest is running. If it is empty or wrong, choose **Find EQgame.exe** and select the file in your EverQuest folder.
 4. Choose **Scan Primary**, then **Scan Secondary**.
+
+After the second scan, the Offset Finder reads your character, zone, position and number of spawns with the new offsets, if the game is running with a character in a zone. Compare them with the game: a wrong value means a wrong offset. Values that can't be right are marked.
 
 Each scan saves the offsets that changed to `myseqserver.ini` and loads them right away. It does not change offsets marked `Not Found`: the patch changed the game code around them, so their patterns in `patterns.ini` need an update. Check [Releases](https://github.com/Bishop-Software/myseqserver/releases) for a version with new patterns. The scans do not cover the `[WorldInfo Offsets]` and `[GroundItem Offsets]` sections, which rarely change. The server has built-in values for entries that are not in the file. If only the game time or the ground items are wrong, add the correct values by hand.
 
@@ -82,11 +88,12 @@ The program is then in `cmake-build-release`, with copies of the ini files from 
 
 ## Test
 
-Build first, then run both test programs. They do not need EverQuest.
+Build first, then run the test programs. They do not need EverQuest.
 
 ```powershell
 .\cmake-build-release\OffsetScanningTests.exe
 .\cmake-build-release\NetworkServerTests.exe
+.\cmake-build-release\DebuggerTests.exe
 ```
 
 ## Protocol
@@ -96,3 +103,5 @@ Build first, then run both test programs. They do not need EverQuest.
 ## License
 
 GPL version 3. See [LICENSE](LICENSE).
+
+The dark theme uses [darkmodelib](https://github.com/ozone10/win32-darkmodelib), under the Mozilla Public License 2.0. See [THIRD-PARTY-NOTICES.txt](third_party/THIRD-PARTY-NOTICES.txt).

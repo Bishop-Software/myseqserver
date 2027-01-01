@@ -17,10 +17,21 @@ add_compile_definitions($<$<CONFIG:Debug>:_DEBUG> $<$<CONFIG:Release>:NDEBUG>)
 # --- MySEQ.server: the GUI/tray application ---------------------------------
 add_executable(MySEQ.server WIN32
     src/MySEQ.server.cpp
+    src/AboutDialog.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp
     src/EQGameScanner.cpp
+    src/ClientConnection.cpp
     src/Debugger.cpp
+    src/OffsetCheck.cpp
+    src/OffsetFinder.cpp
+    src/PortDialog.cpp
+    src/ServerController.cpp
+    src/ServerService.cpp
+    src/ServerWindow.cpp
+    src/StartupOptions.cpp
+    src/Theme.cpp
+    src/UpdateCheck.cpp
     src/Spawn.cpp
     src/Item.cpp
     src/World.cpp
@@ -31,7 +42,7 @@ add_executable(MySEQ.server WIN32
 set_target_properties(MySEQ.server PROPERTIES OUTPUT_NAME server)
 target_compile_definitions(MySEQ.server PRIVATE WIN32 _WINDOWS)
 target_compile_options(MySEQ.server PRIVATE /EHsc /W4 /WX /analyze)
-target_link_libraries(MySEQ.server PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt comctl32)
+target_link_libraries(MySEQ.server PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt comctl32 shell32 winhttp version)
 target_include_directories(MySEQ.server PRIVATE include)
 target_precompile_headers(MySEQ.server PRIVATE include/stdafx.h)
 
@@ -55,8 +66,19 @@ add_custom_command(TARGET MySEQ.server POST_BUILD
 # IniReader::readEscapeStrings against synthetic PE/ini files on disk - no
 # real eqgame.exe needed. A plain console app with a process exit code
 # (0 = all checks passed), so it's CI-runnable as-is.
+# Dark mode for the windows. Third-party code, so without our warning options.
+file(GLOB DARKMODELIB_SOURCES third_party/darkmodelib/src/*.cpp)
+add_library(darkmodelib STATIC ${DARKMODELIB_SOURCES})
+target_include_directories(darkmodelib PRIVATE third_party/darkmodelib/include third_party/darkmodelib/src)
+target_compile_definitions(darkmodelib PRIVATE UNICODE _UNICODE _DARKMODELIB_NO_INI_CONFIG)
+target_compile_options(darkmodelib PRIVATE /EHsc)
+set_target_properties(darkmodelib PROPERTIES CXX_STANDARD 20)
+target_link_libraries(darkmodelib PUBLIC comctl32 dwmapi uxtheme gdi32 user32 advapi32)
+target_link_libraries(MySEQ.server PRIVATE darkmodelib)
 add_executable(OffsetScanningTests
     tests/OffsetScanningTests.cpp
+    src/StartupOptions.cpp
+    src/OffsetCheck.cpp
     src/EQGameScanner.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp
@@ -69,7 +91,7 @@ add_executable(OffsetScanningTests
 target_compile_definitions(OffsetScanningTests PRIVATE WIN32 _WINDOWS RESOURCES_DIR="${CMAKE_SOURCE_DIR}/resources")
 target_compile_options(OffsetScanningTests PRIVATE /EHsc /W4 /WX /analyze)
 target_include_directories(OffsetScanningTests PRIVATE include)
-target_link_libraries(OffsetScanningTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
+target_link_libraries(OffsetScanningTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt shell32)
 target_precompile_headers(OffsetScanningTests PRIVATE include/stdafx.h)
 
 # --- NetworkServerTests: offline tests for the connection code ---------------
@@ -77,6 +99,11 @@ target_precompile_headers(OffsetScanningTests PRIVATE include/stdafx.h)
 # OffsetScanningTests, a console app that exits with 0 if all checks passed.
 add_executable(NetworkServerTests
     tests/NetworkServerTests.cpp
+    src/ClientConnection.cpp
+    src/OffsetCheck.cpp
+    src/ServerController.cpp
+    src/UpdateCheck.cpp
+    src/EQGameScanner.cpp
     src/NetworkServer.cpp
     src/MemReader.cpp
     src/Spawn.cpp
@@ -88,5 +115,24 @@ add_executable(NetworkServerTests
 target_compile_definitions(NetworkServerTests PRIVATE WIN32 _WINDOWS)
 target_compile_options(NetworkServerTests PRIVATE /EHsc /W4 /WX /analyze)
 target_include_directories(NetworkServerTests PRIVATE include)
-target_link_libraries(NetworkServerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
+target_link_libraries(NetworkServerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt winhttp version)
 target_precompile_headers(NetworkServerTests PRIVATE include/stdafx.h)
+
+# --- DebuggerTests: offline tests for the debug console ----------------------
+# Types commands into the real Debugger with a fake memory reader, and checks
+# what it prints. Exits with 0 if all checks passed.
+add_executable(DebuggerTests
+    tests/DebuggerTests.cpp
+    src/Debugger.cpp
+    src/MemReader.cpp
+    src/Spawn.cpp
+    src/Item.cpp
+    src/World.cpp
+    src/IniReader.cpp
+    src/stdafx.cpp
+)
+target_compile_definitions(DebuggerTests PRIVATE WIN32 _WINDOWS)
+target_compile_options(DebuggerTests PRIVATE /EHsc /W4 /WX /analyze)
+target_include_directories(DebuggerTests PRIVATE include)
+target_link_libraries(DebuggerTests PRIVATE wsock32 iphlpapi ws2_32 psapi kernel32 bcrypt)
+target_precompile_headers(DebuggerTests PRIVATE include/stdafx.h)

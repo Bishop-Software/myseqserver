@@ -20,7 +20,10 @@
 #include "EQGameScanner.h"
 #include "IniReader.h"
 #include "NetworkServer.h"
+#include "OffsetCheck.h"
+#include "StartupOptions.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -438,6 +441,34 @@ void TestWritePort()
 	CHECK(!ini.writePort(6006));
 }
 
+// #95
+void TestTheme()
+{
+	const std::string configPath = MakeTempFilePath(".config.ini");
+	WriteTextFile(configPath, "[Server]\nPort=6004\n");
+	IniReader ini;
+	ini.openConfigFile(configPath);
+	CHECK(ini.readTheme() == ColorTheme::Light);
+
+	for (ColorTheme theme : {ColorTheme::Dark, ColorTheme::Windows, ColorTheme::Light})
+	{
+		CHECK(ini.writeTheme(theme));
+		CHECK(ini.readTheme() == theme);
+	}
+	CHECK_EQ(ini.readPort(), 6004);
+
+	WriteTextFile(configPath, "[Server]\nTheme=dark\n");
+	ini.openConfigFile(configPath);
+	CHECK(ini.readTheme() == ColorTheme::Dark);
+	WriteTextFile(configPath, "[Server]\nTheme=Purple\n");
+	ini.openConfigFile(configPath);
+	CHECK(ini.readTheme() == ColorTheme::Light);
+	DeleteFileA(configPath.c_str());
+
+	ini.openConfigFile("C:\\no-such-folder\\config.ini");
+	CHECK(!ini.writeTheme(ColorTheme::Dark));
+}
+
 void TestPrepareConfigFile()
 {
 	const std::string folder	= MakeTempFilePath(".settings");
@@ -492,6 +523,113 @@ void TestFindPatternsFile()
 	RemoveDirectoryA(folder.c_str());
 }
 
+void TestStartupOptions()
+{
+	typedef StartupOptions::Mode Mode;
+
+	const std::string root = MakeTempFilePath(".startup");
+	StartupFolders folders;
+	folders.exe		= root + "\\exe";
+	folders.current = root + "\\current";
+	folders.appData = root + "\\appdata";
+	for (const std::string& folder : {root, folders.exe, folders.current, folders.appData})
+		CHECK(CreateDirectoryA(folder.c_str(), NULL) != 0);
+
+	const std::string settings	  = folders.appData + "\\MySEQ\\server-config.ini";
+	const std::string oldSettings = folders.exe + "\\config.ini";
+	WriteTextFile(oldSettings, "[Server]\nPort=6009\n");
+
+	// As a service, or with another file, the settings in AppData are not used or created
+	StartupOptions options = readStartupOptions({"-k", "D:\\Some Folder\\server-config.ini"}, folders);
+	CHECK(options.mode == Mode::Service);
+	CHECK(options.offsetsFile == folders.exe + "\\myseqserver.ini");
+	CHECK(options.configFile == "D:\\Some Folder\\server-config.ini");
+	CHECK(options.patternsFile == folders.exe + "\\patterns.ini");
+
+	// Installed by 3.0.3 or older
+	options = readStartupOptions({"-k"}, folders);
+	CHECK(options.mode == Mode::Service);
+	CHECK(options.configFile == oldSettings);
+
+	options = readStartupOptions({"-f", "other.ini"}, folders);
+	CHECK(options.mode == Mode::Server);
+	CHECK(options.offsetsFile == folders.current + "\\other.ini");
+	CHECK(options.configFile == folders.current + "\\config.ini");
+	CHECK(options.patternsFile == folders.current + "\\patterns.ini");
+
+	options = readStartupOptions({"-f", "D:\\Offsets\\other.ini"}, folders);
+	CHECK(options.offsetsFile == "D:\\Offsets\\other.ini");
+	CHECK(options.configFile == folders.current + "\\config.ini");
+	CHECK(options.patternsFile == folders.current + "\\patterns.ini");
+	CHECK(GetFileAttributesA(settings.c_str()) == INVALID_FILE_ATTRIBUTES);
+
+	// The old settings are copied to AppData
+	options = readStartupOptions({}, folders);
+	CHECK(options.mode == Mode::Server);
+	CHECK(options.offsetsFile == folders.exe + "\\myseqserver.ini");
+	CHECK(options.configFile == settings);
+	CHECK(options.patternsFile == folders.exe + "\\patterns.ini");
+	IniReader ini;
+	ini.openConfigFile(settings);
+	CHECK_EQ(ini.readPort(), 6009);
+
+	// -f without a file is a normal start
+	options = readStartupOptions({"-f"}, folders);
+	CHECK(options.mode == Mode::Server);
+	CHECK(options.offsetsFile == folders.exe + "\\myseqserver.ini");
+	CHECK(options.configFile == settings);
+
+	// The service gets the settings of the user who installs it
+	options = readStartupOptions({"-i"}, folders);
+	CHECK(options.mode == Mode::InstallService);
+	CHECK(options.configFile == settings);
+
+	CHECK(readStartupOptions({"-d"}, folders).mode == Mode::RemoveService);
+	CHECK(readStartupOptions({"console"}, folders).mode == Mode::Unknown);
+	CHECK(readStartupOptions({""}, folders).mode == Mode::Unknown);
+
+	folders.appData = "";
+	CHECK(readStartupOptions({}, folders).configFile == oldSettings);
+
+	DeleteFileA(settings.c_str());
+	DeleteFileA(oldSettings.c_str());
+	for (const std::string& folder : {root + "\\appdata\\MySEQ", root + "\\appdata", folders.current, folders.exe, root})
+		CHECK(RemoveDirectoryA(folder.c_str()) != 0);
+}
+
+void TestFindEqGame()
+{
+	const std::string programFiles = MakeTempFilePath(".programs");
+	const std::string current	   = MakeTempFilePath(".current");
+
+	std::vector<std::string> created = {programFiles, current};
+	std::vector<std::string> games	 = {current}; // the ones to look in, last one first
+	for (const char* path : {"\\everquest", "\\soe\\everquest", "\\sony\\everquest", "\\Sony Online Entertainment\\Installed Games\\EverQuest"})
+	{
+		const std::string subPath = path;
+		for (size_t end = subPath.find('\\', 1); end != std::string::npos; end = subPath.find('\\', end + 1))
+			created.push_back(programFiles + subPath.substr(0, end));
+		created.push_back(programFiles + subPath);
+		games.push_back(programFiles + subPath);
+	}
+	for (const std::string& folder : created)
+		CHECK(CreateDirectoryA(folder.c_str(), NULL) != 0);
+
+	// The folders exist, but the game is not in them
+	CHECK(findEqGame(programFiles, current).empty());
+
+	for (const std::string& folder : games)
+	{
+		WriteTextFile(folder + "\\eqgame.exe", "");
+		CHECK(findEqGame(programFiles, current) == folder + "\\eqgame.exe");
+	}
+
+	for (const std::string& folder : games)
+		DeleteFileA((folder + "\\eqgame.exe").c_str());
+	for (size_t i = created.size(); i-- > 0;)
+		CHECK(RemoveDirectoryA(created[i].c_str()) != 0);
+}
+
 const char* const kPrimaryNames[] = {"ZoneAddr", "SpawnHeaderAddr", "CharInfo", "TargetAddr", "ItemsAddr", "WorldAddr"};
 const char* const kSpawnNames[]	  = {"Next", "Prev", "Lastname", "X", "Y", "Z", "Speed", "Heading", "Name", "Type", "SpawnID", "OwnerID", "Hide", "Level", "Class", "Race", "Primary", "Offhand"};
 
@@ -524,7 +662,6 @@ void TestScansCreateIniFile(EQGameScanner& scanner)
 	CHECK(ini.GetPatchDate().empty());
 
 	static NetworkServer server;
-	server.h_MySEQServer = NULL;
 	server.init(&ini);
 	CHECK(!server.hasOffsets());
 
@@ -545,18 +682,38 @@ void TestScansCreateIniFile(EQGameScanner& scanner)
 	scanner.setExe((TCHAR*)exePath.c_str());
 
 	// One scan is not enough
-	CHECK(scanner.ScanExecutable(NULL, &ini, &server, true));
+	using State = ScannedOffset::State;
+
+	// Without write_out, the ini file stays as it is
+	CHECK_EQ(scanner.ScanExecutable(&ini, &server).count(State::Differs), 6);
+	CHECK(ini.readStringEntry("Memory Offsets", "ZoneAddr").empty());
+
+	ScanResult primary = scanner.ScanExecutable(&ini, &server, true);
+	CHECK(primary.fileFound);
+	CHECK_EQ(primary.count(State::Written), 6);
+	CHECK(primary.clientHash == scanner.computeClientHash());
+	CHECK(primary.text().find("[File Info]\r\nPatchDate=" + primary.patchDate + "\r\nClientHash=" + primary.clientHash + "\r\nBuildString=\r\n\r\n[Memory Offsets]\r\nZoneAddr=0x") == 0);
 	ini.openFile(iniPath);
 	server.init(&ini);
 	CHECK(!ini.GetPatchDate().empty());
 	CHECK(!server.hasOffsets());
-	CHECK_EQ(scanner.notFoundCount(), 0);
 
-	CHECK(scanner.ScanSecondary(NULL, &ini, &server, true));
+	ScanResult secondary = scanner.ScanSecondary(&ini, true);
+	CHECK_EQ(secondary.count(State::Written), 18);
+	CHECK(secondary.text().find(secondary.fileName + " Modified=" + secondary.patchDate + "\r\n\r\n[SpawnInfo Offsets]\r\nSpawnInfoNextOffset=0x8 # Written to ini file\r\n") == 0);
 	ini.openFile(iniPath);
 	server.init(&ini);
 	CHECK(server.hasOffsets());
-	CHECK_EQ(scanner.notFoundCount(), 0);
+
+	// The second time there is nothing to change, apart from how a value is written
+	std::string zoneAddr = ini.readStringEntry("Memory Offsets", "ZoneAddr");
+	std::string upper	 = zoneAddr;
+	std::transform(upper.begin() + 2, upper.end(), upper.begin() + 2, [](unsigned char c)
+		{ return (char)toupper(c); });
+	ini.writeStringEntry("Memory Offsets", "ZoneAddr", upper);
+	CHECK_EQ(scanner.ScanExecutable(&ini, &server, true).count(State::Match), 6);
+	CHECK(ini.readStringEntry("Memory Offsets", "ZoneAddr") == zoneAddr);
+	CHECK_EQ(scanner.ScanSecondary(&ini, true).count(State::Match), 18);
 	CHECK(ini.offsetsMatchBuild(scanner.computeClientHash()));
 
 	for (const char* name : kPrimaryNames)
@@ -583,7 +740,6 @@ void TestScansAfterPatch(EQGameScanner& scanner)
 	const std::string oldHash = "7efd594b1a02a596f31e5d598690b384dd3e3ddd";
 
 	static NetworkServer server;
-	server.h_MySEQServer = NULL;
 	IniReader ini;
 	ini.openOffsetsFile(RESOURCES_DIR "/patterns.ini");
 
@@ -605,22 +761,197 @@ void TestScansAfterPatch(EQGameScanner& scanner)
 	// twice, to check that it does not take over the hash of the second one.
 	for (int i = 0; i < 2; i++)
 	{
-		scanner.ScanExecutable(NULL, &ini, &server, true);
-		CHECK_EQ(scanner.notFoundCount(), 6);
+		CHECK_EQ(scanner.ScanExecutable(&ini, &server, true).count(ScannedOffset::State::NotFound), 6);
 		ini.openFile(iniPath);
 		CHECK(ini.clientHash == newHash);
 		CHECK(ini.spawnInfoHash == oldHash);
 		CHECK(!ini.offsetsMatchBuild(newHash));
 	}
 
-	scanner.ScanSecondary(NULL, &ini, &server, true);
-	CHECK_EQ(scanner.notFoundCount(), 18);
+	ScanResult notFound = scanner.ScanSecondary(&ini, true);
+	CHECK_EQ(notFound.count(ScannedOffset::State::NotFound), 18);
+	CHECK(notFound.text().find("SpawnInfoNextOffset=0x0 #Not Found\r\n") != std::string::npos);
 	ini.openFile(iniPath);
 	CHECK(ini.offsetsMatchBuild(newHash));
 	CHECK(!ini.offsetsMatchBuild(oldHash));
 
 	DeleteFileA(iniPath.c_str());
 	DeleteFileA(exePath.c_str());
+}
+
+// #91: these offsets have been the same distance apart in every known build
+void TestOffsetDistances()
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	IniReader ini;
+	auto check = [&](const std::string& offsets)
+	{
+		WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\n[SpawnInfo Offsets]\n" + offsets);
+		ini.openFile(iniPath);
+		return CheckOffsetDistances(&ini);
+	};
+
+	OffsetCheck good = check("RaceOffset=0xfe4\nClassOffset=0xfec\nPrimaryOffset=0x10f4\nOffhandOffset=0x1108\n");
+	CHECK_EQ(good.problems, 0);
+	CHECK(good.text.empty());
+
+	OffsetCheck wrongOffhand = check("RaceOffset=0xfe4\nClassOffset=0xfec\nPrimaryOffset=0x10f4\nOffhandOffset=0x1110\n");
+	CHECK_EQ(wrongOffhand.problems, 1);
+	CHECK(wrongOffhand.text.find("OffhandOffset is 0x1110, but PrimaryOffset + 0x14 is 0x1108.") != std::string::npos);
+
+	// An offset in the middle is wrong in both directions
+	CHECK_EQ(check("RaceOffset=0xfe4\nClassOffset=0xff0\nPrimaryOffset=0x10f4\nOffhandOffset=0x1108\n").problems, 2);
+
+	// Offsets that were never found are reported by the scan itself
+	CHECK_EQ(check("").problems, 0);
+
+	DeleteFileA(iniPath.c_str());
+}
+
+// A game with a list of three spawns. The character is the second one.
+class FakeGame : public MemReaderInterface
+{
+public:
+	static const QWORD kSelfOffset = 0x140001000;
+	static const QWORD kListOffset = 0x140002000;
+	static const QWORD kFirstSpawn = 0x5000;
+	static const QWORD kSpawnSize  = 0x100;
+
+	std::vector<char> memory = std::vector<char>(3 * kSpawnSize);
+	std::string zone		 = "qeynos";
+	bool inZone				 = true;
+
+	template <typename T>
+	void set(int spawn, size_t offset, T value)
+	{
+		memcpy(&memory[spawn * kSpawnSize + offset], &value, sizeof(value));
+	}
+
+	FakeGame()
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			set<QWORD>(i, 0x08, i < 2 ? kFirstSpawn + (i + 1) * kSpawnSize : 0);
+			set<QWORD>(i, 0x10, i > 0 ? kFirstSpawn + (i - 1) * kSpawnSize : 0);
+		}
+		memcpy(&memory[kSpawnSize + 0x20], "Tester", 7);
+		set<float>(1, 0x60, 10.5f);	 // X
+		set<float>(1, 0x64, -20.0f); // Y
+		set<float>(1, 0x68, 3.0f);	 // Z
+		set<float>(1, 0x6c, 128.0f); // heading
+		set<UINT>(1, 0x70, 128);	 // race
+		set<BYTE>(1, 0x74, 5);		 // class
+		set<BYTE>(1, 0x75, 60);		 // level
+	}
+	bool isValid() override
+	{
+		return true;
+	}
+	bool openFirstProcess(const string&, bool) override
+	{
+		return true;
+	}
+	bool openNextProcess(const string&, bool) override
+	{
+		return false;
+	}
+	QWORD extractPointer(QWORD) override
+	{
+		return 0;
+	}
+	QWORD extractRAWPointer(QWORD offset) override
+	{
+		return inZone && (offset == kSelfOffset || offset == kListOffset) ? kFirstSpawn + kSpawnSize : 0;
+	}
+	string extractString(QWORD) override
+	{
+		return "";
+	}
+	string extractString2(QWORD) override
+	{
+		return zone;
+	}
+	bool extractToBuffer(QWORD offset, char* buffer, UINT size) override
+	{
+		if (offset < kFirstSpawn || offset + size > kFirstSpawn + memory.size() + 0x100)
+			return false;
+		memset(buffer, 0, size);
+		size_t start = (size_t)(offset - kFirstSpawn);
+		memcpy(buffer, &memory[start], min((size_t)size, memory.size() - start));
+		return true;
+	}
+	DWORD getCurrentPID() override
+	{
+		return 42;
+	}
+	QWORD getCurrentBaseAddress() override
+	{
+		return kEQImageBase;
+	}
+	HANDLE getCurrentHandle() override
+	{
+		return NULL;
+	}
+	float extractFloat(QWORD) override
+	{
+		return 0;
+	}
+	BYTE extractBYTE(QWORD) override
+	{
+		return 0;
+	}
+	UINT extractUINT(QWORD) override
+	{
+		return 0;
+	}
+};
+
+void TestLiveValues()
+{
+	const std::string iniPath = MakeTempFilePath(".ini");
+	WriteTextFile(iniPath, "[File Info]\nPatchDate=1/1/2026\n[Memory Offsets]\nCharInfo=0x140001000\nSpawnHeaderAddr=0x140002000\nZoneAddr=0x140003000\n"
+						   "[SpawnInfo Offsets]\nNextOffset=0x8\nPrevOffset=0x10\nNameOffset=0x20\nXOffset=0x60\nYOffset=0x64\nZOffset=0x68\n"
+						   "HeadingOffset=0x6c\nRaceOffset=0x70\nClassOffset=0x74\nLevelOffset=0x75\n");
+	IniReader ini;
+	ini.openFile(iniPath);
+	auto contains = [](const OffsetCheck& check, const char* text)
+	{ return check.text.find(text) != std::string::npos; };
+
+	FakeGame game;
+	OffsetCheck good = CheckLiveValues(&game, &ini);
+	CHECK(good.hasCharacter);
+	CHECK_EQ(good.problems, 0);
+	CHECK(good.text == "Name: Tester\r\nLevel: 60\r\nRace: Iksar\r\nClass: Shadow Knight\r\nZone: qeynos\r\n"
+					   "Position (Y, X, Z, as in /loc): -20.00, 10.50, 3.00\r\nHeading: 128.0 (0 to 512)\r\nSpawns: 3\r\n");
+
+	// An illusion is not a mistake
+	game.set<UINT>(1, 0x70, 75);
+	CHECK_EQ(CheckLiveValues(&game, &ini).problems, 0);
+
+	FakeGame bad;
+	bad.zone = "";
+	bad.set<BYTE>(1, 0x20, 0x01);
+	bad.set<UINT>(1, 0x60, 0x7fc00000); // not a number
+	bad.set<float>(1, 0x6c, -1.0f);
+	bad.set<UINT>(1, 0x70, 0);
+	bad.set<BYTE>(1, 0x74, 0);
+	bad.set<BYTE>(1, 0x75, 0);
+	bad.set<QWORD>(2, 0x08, FakeGame::kFirstSpawn); // the list goes round in circles
+	OffsetCheck wrong = CheckLiveValues(&bad, &ini);
+	CHECK_EQ(wrong.problems, 8);
+	CHECK(contains(wrong, "Name: ?ester  <-- can't be right"));
+	CHECK(contains(wrong, "Level: 0  <-- can't be right"));
+	CHECK(contains(wrong, "Zone: (empty)  <-- can't be right"));
+	CHECK(contains(wrong, "Spawns: the list does not end  <-- can't be right"));
+
+	FakeGame loginScreen;
+	loginScreen.inZone	= false;
+	OffsetCheck nothing = CheckLiveValues(&loginScreen, &ini);
+	CHECK(!nothing.hasCharacter);
+	CHECK_EQ(nothing.problems, 0);
+	CHECK(contains(nothing, "No character found"));
+
+	DeleteFileA(iniPath.c_str());
 }
 
 // The scans don't cover the world and ground item offsets, so these have defaults
@@ -664,6 +995,11 @@ void TestComputeClientHash_MissingFileReturnsEmpty(EQGameScanner& scanner)
 {
 	scanner.setExe((TCHAR*)MakeTempFilePath(".missing").c_str());
 	CHECK(scanner.computeClientHash().empty());
+
+	IniReader ini;
+	ScanResult result = scanner.ScanSecondary(&ini, true);
+	CHECK(!result.fileFound);
+	CHECK(result.text().find("Error: Could not locate") == 0);
 }
 
 } // namespace
@@ -689,10 +1025,15 @@ int main()
 	TestComputeClientHash_MissingFileReturnsEmpty(scanner);
 	TestReadPort();
 	TestWritePort();
+	TestTheme();
 	TestPrepareConfigFile();
 	TestFindPatternsFile();
+	TestStartupOptions();
+	TestFindEqGame();
 	TestScansCreateIniFile(scanner);
 	TestScansAfterPatch(scanner);
+	TestOffsetDistances();
+	TestLiveValues();
 	TestDefaultOffsets();
 
 	std::cout << (g_checks - g_failures) << "/" << g_checks << " checks passed" << std::endl;

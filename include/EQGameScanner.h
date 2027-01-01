@@ -25,7 +25,44 @@
 #include <windows.h> // Provides "Windows Style" Type Definitions
 #include "IniReader.h"
 #include "NetworkServer.h"
-#include "resource.h"
+
+// What a scan found for one offset
+struct ScannedOffset
+{
+	enum class State
+	{
+		NotFound,	 // the old value is still in the ini file
+		Match,		 // the ini file already has this value
+		Differs,	 // the ini file has another value, and the scan was not asked to change it
+		Written,	 // the new value is in the ini file now
+		WriteFailed, // the ini file could not be changed
+	};
+
+	string name;
+	QWORD value{};
+	State state = State::NotFound;
+};
+
+struct ScanResult
+{
+	bool primary   = true;
+	bool fileFound = false; // the other fields are only set if the executable was there
+
+	string fileName;
+	string patchDate;
+	string clientHash;
+	string buildString; // only the primary scan looks for it
+	vector<ScannedOffset> offsets;
+
+	int count(ScannedOffset::State state) const;
+
+	// The report for the Offset Finder. Its lines end in \r\n.
+	string text() const;
+};
+
+// The path of EQgame.exe in one of the folders where EverQuest is usually
+// installed, or else in the current folder. Empty if it is in none of them.
+string findEqGame(const string& programFiles, const string& currentFolder);
 
 class EQGameScanner
 {
@@ -49,14 +86,11 @@ public:
 	// section of the executable.
 	QWORD findEQAbsolutePointer(QWORD startAddress, std::size_t blockSize, const PBYTE byteMask, const PCHAR charMask);
 
-	// Both scans report each offset in the dialog's log; with write_out they
-	// also write every found offset that differs from the ini back to it.
-	// Returns true if anything was written (the caller should reload).
-	bool ScanExecutable(HWND hDlg, IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out = false);
-	bool ScanSecondary(HWND hDlg, IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out = false);
-
-	// How many offsets the last scan did not find. Their old values are still in the ini.
-	int notFoundCount() const;
+	// With write_out, both scans also write every found offset that differs
+	// from the ini file to it. If the result has any with State::Written, the
+	// caller should reload the file.
+	ScanResult ScanExecutable(IniReaderInterface* ir_intf, NetworkServerInterface* net_intf, bool write_out = false);
+	ScanResult ScanSecondary(IniReaderInterface* ir_intf, bool write_out = false);
 
 	// SHA-1 of the executable as 40 lowercase hex chars; "" on failure.
 	// Identifies the exact client build, unlike the file-mtime PatchDate.
@@ -70,7 +104,8 @@ public:
 
 private:
 	bool readExecutable(std::vector<BYTE>& data) const;
-	static void normalizeHexEntry(IniReaderInterface* ir_intf, const char* section, const char* key, QWORD value);
+	void readFileInfo(ScanResult& result) const;
+	static void recordOffset(ScanResult& result, IniReaderInterface* ir_intf, const char* section, const char* key, const char* name, QWORD value, QWORD currentValue, bool write_out);
 	bool compareData(PBYTE data, PBYTE byteMask, PCHAR charMask);
 
 	struct PESection
@@ -95,7 +130,6 @@ private:
 
 private:
 	std::string executablePath;
-	int notFound{};
 
 	bool peInfoLoaded{};
 	QWORD imageBase{};
