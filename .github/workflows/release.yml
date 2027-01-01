@@ -99,6 +99,18 @@ jobs:
       - name: Build the release zip
         run: make release VER=${{ needs.build.outputs.version }}
 
+      # Everything in CHANGELOG.md between this version's heading and the next one.
+      - name: Read the release notes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tr -d '\r' < CHANGELOG.md | awk -v heading="## $VERSION" '/^## / { found = ($0 == heading); next } found' > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no notes for $VERSION."
+            exit 1
+          fi
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
@@ -107,4 +119,5 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: ${{ needs.build.outputs.tag }}
           files: releases/myseq.server.${{ needs.build.outputs.version }}.zip
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: true # the list of pull requests, after the notes
