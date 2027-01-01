@@ -11,6 +11,8 @@
 #define IDM_THEME_LIGHT                 110
 #define IDM_THEME_DARK                  111
 #define IDM_THEME_WINDOWS               112
+#define IDM_CHECK_UPDATES               113
+#define IDM_NEW_VERSION                 114
 #define IDI_MYSEQSERVER                 107
 #define IDC_MYSEQSERVER                 109
 #define IDD_EQOFFSETSFINDER             130

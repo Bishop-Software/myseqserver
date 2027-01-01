@@ -14,6 +14,7 @@
 #include "NetworkServer.h"
 #include "OffsetCheck.h"
 #include "ServerController.h"
+#include "UpdateCheck.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -1059,6 +1061,99 @@ void TestCheckRunningGame()
 	DeleteFileA(exePath);
 }
 
+void TestCompareRelease()
+{
+	auto newer = [](const string& tag, const string& current)
+	{ return CompareRelease("{\"id\": 1, \"tag_name\": \"" + tag + "\", \"name\": \"x\"}", current); };
+
+	CHECK(newer("v3.3.0", "3.2.0").version == "3.3.0");
+	CHECK(newer("3.2.1", "3.2.0").version == "3.2.1");
+	CHECK(newer("v3.10.0", "3.9.0").version == "3.10.0");
+	CHECK(newer("v4.0.0", "3.9.9").version == "4.0.0");
+
+	for (const char* tag : {"v3.2.0", "v3.1.9", "v2.9.9"})
+	{
+		CHECK(newer(tag, "3.2.0").answered);
+		CHECK(newer(tag, "3.2.0").version == "");
+	}
+
+	// The version becomes part of a link, so nothing but a plain version is accepted
+	for (const char* tag : {"", "v", "v4", "v4.0", "v4.0.0.0", "v4.0.0-beta", "v4..0", "v-4.0.0", "v4.0.0 ", "v4.0.999999", "latest", "v4.0.0/../x"})
+		CHECK(!newer(tag, "3.2.0").answered);
+
+	for (const char* release : {"", "{}", "\"tag_name\"", "\"tag_name\":", "\"tag_name\": \"", "\"tag_name\": \"v4.0.0", "{\"tag_name\": null}", "<html>"})
+		CHECK(!CompareRelease(release, "3.2.0").answered);
+
+	CHECK(!newer("v4.0.0", "").answered);
+
+	// Release notes that mention the field
+	CHECK(CompareRelease("{\"body\": \"\\\"tag_name\\\": \\\"v9.0.0\\\"\", \"tag_name\":\"v3.3.0\"}", "3.2.0").version == "3.3.0");
+	CHECK(ReleasePage("3.3.0") == "https://github.com/Bishop-Software/myseqserver/releases/tag/v3.3.0");
+}
+
+// Answers one request on this computer, and returns what FindNewerVersion makes of it
+UpdateResult AskLocalServer(const string& reply, string* request = nullptr)
+{
+	SOCKET listener			= socket(AF_INET, SOCK_STREAM, 0);
+	sockaddr_in address		= {};
+	address.sin_family		= AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	int size				= sizeof(address);
+	CHECK(bind(listener, (sockaddr*)&address, size) == 0 && listen(listener, 1) == 0 && getsockname(listener, (sockaddr*)&address, &size) == 0);
+
+	string received;
+	std::thread web([&]
+		{
+			SOCKET client	= accept(listener, NULL, NULL);
+			char data[2048] = "";
+			int count		= 1;
+			while (received.find("\r\n\r\n") == string::npos && (count = recv(client, data, sizeof(data), 0)) > 0)
+				received.append(data, count);
+			send(client, reply.c_str(), (int)reply.size(), 0);
+			shutdown(client, SD_SEND);
+			while (recv(client, data, sizeof(data), 0) > 0)
+				;
+			closesocket(client); });
+	UpdateResult result = FindNewerVersion(L"http://127.0.0.1:" + std::to_wstring(ntohs(address.sin_port)) + L"/latest?x=1", "3.2.0");
+	web.join();
+	closesocket(listener);
+	if (request)
+		*request = received;
+	return result;
+}
+
+void TestFindNewerVersion()
+{
+	const string release = "{\"tag_name\":\"v3.3.0\"}";
+	const string ok		 = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+
+	string request;
+	CHECK(AskLocalServer(ok + release, &request).version == "3.3.0");
+	CHECK(request.find("GET /latest?x=1 ") == 0);
+	CHECK(request.find("User-Agent: MySEQ-Server\r\n") != string::npos);
+
+	CHECK(AskLocalServer(ok + "{\"body\":\"" + string(100000, 'x') + "\"," + release.substr(1)).version == "3.3.0");
+	CHECK(!AskLocalServer(ok + release + string(2000000, ' ')).answered); // too long
+	CHECK(!AskLocalServer("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n" + release).answered);
+	CHECK(!AskLocalServer("").answered);
+	CHECK(!FindNewerVersion(L"not a url", "3.2.0").answered);
+}
+
+void TestCheckForUpdatesSetting()
+{
+	const char* file = "update-check-test.ini";
+	DeleteFile(file);
+	string path = string(".\\") + file;
+	IniReader ini;
+	ini.openConfigFile(path);
+	CHECK(ini.readCheckForUpdates());
+	CHECK(ini.writeCheckForUpdates(false));
+	CHECK(!ini.readCheckForUpdates());
+	CHECK(ini.writeCheckForUpdates(true));
+	CHECK(ini.readCheckForUpdates());
+	DeleteFile(file);
+}
+
 bool StartServer(IniReader& ini)
 {
 	g_port = FindFreePort();
@@ -1134,6 +1229,9 @@ int main()
 	TestChangePortAction();
 	TestFinishScan();
 	TestCheckRunningGame();
+	TestCompareRelease();
+	TestFindNewerVersion();
+	TestCheckForUpdatesSetting();
 	TestNoOffsets(); // last, because it clears the offsets
 
 	printf("%d/%d checks passed\n", g_checks - g_failures, g_checks);

@@ -26,6 +26,9 @@
 #include "Theme.h"
 #include "resource.h"
 
+#include <memory>
+#include <thread>
+
 // Credits:
 //
 // Code for minimizing to system tray gracefully borrowed from
@@ -37,8 +40,9 @@
 
 namespace
 {
-const UINT WM_TRAYICON	 = WM_USER + 1;
-const UINT WM_OFFER_SCAN = WM_APP + 1;
+const UINT WM_TRAYICON	  = WM_USER + 1;
+const UINT WM_OFFER_SCAN  = WM_APP + 1;
+const UINT WM_NEW_VERSION = WM_APP + 2; // lParam is an UpdateResult, to delete
 
 const UINT kTrayIconId		   = 6000;
 const UINT kTrayExit		   = 3000;
@@ -137,6 +141,7 @@ void ServerWindow::init()
 		}
 	}
 
+	CheckMenuItem(GetMenu(dialog), IDM_CHECK_UPDATES, ini.readCheckForUpdates() ? MF_CHECKED : MF_UNCHECKED);
 	showTheme(ini.readTheme());
 	UseTheme(dialog);
 
@@ -160,6 +165,9 @@ void ServerWindow::showStarted()
 	{
 		restore();
 	}
+
+	if (ini.readCheckForUpdates())
+		lookForNewVersion();
 }
 
 INT_PTR CALLBACK ServerWindow::dialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
@@ -222,6 +230,9 @@ INT_PTR ServerWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 		case WM_OFFER_SCAN:
 			offerScan();
 			return (INT_PTR)TRUE;
+		case WM_NEW_VERSION:
+			showNewVersion(*std::unique_ptr<UpdateResult>((UpdateResult*)lParam));
+			return (INT_PTR)TRUE;
 		case WM_TRAYICON:
 			if (lParam == WM_LBUTTONDBLCLK)
 				restore();
@@ -277,6 +288,17 @@ void ServerWindow::command(int id)
 			showTheme(theme);
 			break;
 		}
+		case IDM_CHECK_UPDATES:
+		{
+			const bool check = !ini.readCheckForUpdates();
+			if (!ini.writeCheckForUpdates(check))
+				onLog("The setting could not be saved in " + options.configFile);
+			CheckMenuItem(GetMenu(dialog), IDM_CHECK_UPDATES, ini.readCheckForUpdates() ? MF_CHECKED : MF_UNCHECKED);
+			break;
+		}
+		case IDM_NEW_VERSION:
+			openReleasePage();
+			break;
 		case IDM_DEBUG_CONSOLE:
 			openDebugConsole();
 			break;
@@ -330,6 +352,41 @@ void ServerWindow::openDebugConsole()
 	{
 		onLog("Failed to launch debug console.");
 	}
+}
+
+void ServerWindow::lookForNewVersion()
+{
+	// The thread only uses its own data, because the window may close before the answer comes
+	std::thread([window = dialog, current = ProgramVersion()]
+		{
+			std::unique_ptr<UpdateResult> result(new UpdateResult(FindNewerVersion(kLatestRelease, current)));
+			if (PostMessage(window, WM_NEW_VERSION, 0, (LPARAM)result.get()))
+				result.release(); // the window deletes it
+		})
+		.detach();
+}
+
+void ServerWindow::showNewVersion(const UpdateResult& result)
+{
+	if (!result.answered)
+	{
+		onLog("Could not look for a new version");
+		return;
+	}
+	if (result.version.empty())
+		return;
+
+	newVersion = result.version;
+	AppendMenu(GetMenu(dialog), MF_STRING, IDM_NEW_VERSION, ("Version " + newVersion + " is available").c_str());
+	DrawMenuBar(dialog);
+	onLog("Version " + newVersion + " is available: " + ReleasePage(newVersion));
+}
+
+void ServerWindow::openReleasePage()
+{
+	// The server runs as administrator. Explorer opens the browser without those rights.
+	if (!newVersion.empty())
+		ShellExecute(dialog, "open", "explorer.exe", ReleasePage(newVersion).c_str(), NULL, SW_SHOWNORMAL);
 }
 
 void ServerWindow::editOffsets()
