@@ -1,7 +1,5 @@
-
 /*==============================================================================
-
-	Copyright (C) 2006-2013  All developers at http://sourceforge.net/projects/seq
+	Copyright (C) 2006 - 2013  All developers at http://sourceforge.net/projects/seq
 
 	This program is free software; you can redistribute it and/or
 	modify it under the terms of the GNU General Public License
@@ -21,35 +19,8 @@
 
 #pragma once
 
-#include "resource.h"
-
-#include "Common.h"
-
-#include "IniReader.h"
-
-#include "MemReader.h"
-
 #include "NetworkServer.h"
+#include "ServerController.h"
 
-#include "EQGameScanner.h"
-
-#include "Debugger.h"
-
-using namespace std;
-
-bool debug_mode;
-
-IniReader iniReader;
-
-Debugger debugger;
-
-MemReader memReader;
-
-NetworkServer netServer;
-
-EQGameScanner scanner;
-
-void Minimize();
-void Restore();
-void InitNotifyIconData();
-void ToggleStartMinimized();
+// Asks for another port, and changes it
+void ShowPortDialog(HWND owner, const NetworkServer& server, ServerController& controller);
